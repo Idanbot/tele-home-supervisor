@@ -6,12 +6,12 @@ import asyncio
 import html
 import logging
 import random
+import re
 import time
 from html.parser import HTMLParser
 from typing import Any
 
 import httpx
-from defusedxml import ElementTree
 
 from .models.reddit_settings import RedditBriefingSettings, normalize_subreddit
 
@@ -19,12 +19,12 @@ logger = logging.getLogger(__name__)
 
 _REDDIT_BASE_URL = "https://www.reddit.com"
 _REDDIT_SCRAPE_BASE_URL = "https://old.reddit.com"
+_ARCTIC_SHIFT_POSTS_URL = "https://arctic-shift.photon-reddit.com/api/posts/search"
 _USER_AGENT = (
     "Mozilla/5.0 (compatible; tele-home-supervisor/0.1; low-volume personal use)"
 )
 _TIMEOUT = httpx.Timeout(10.0, connect=3.5)
 _CACHE_TTL_SECONDS = 30 * 60
-_ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 _CANDIDATE_CACHE: dict[tuple[str, str], tuple[float, tuple[dict[str, Any], ...]]] = {}
 REDDIT_FETCH_MODES = {"top", "trending", "random"}
 _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
@@ -125,10 +125,10 @@ class _OldRedditParser(HTMLParser):
             self._post = None
 
 
-def _parse_int(value: str | None) -> int:
+def _parse_int(value: int | str | None) -> int:
     try:
         return int(value or 0)
-    except ValueError:
+    except TypeError, ValueError:
         return 0
 
 
@@ -156,14 +156,14 @@ async def _get_with_retry(
             response = await client.get(url, params=params)
             response.raise_for_status()
             return response
-        except (
-            httpx.TimeoutException,
-            httpx.NetworkError,
-            httpx.HTTPStatusError,
-        ):
+        except httpx.HTTPStatusError as exc:
+            # A block, rate limit, or missing listing needs a fallback, not a retry.
+            if exc.response.status_code < 500 or attempt == 2:
+                raise
+        except httpx.TimeoutException, httpx.NetworkError:
             if attempt == 2:
                 raise
-            await asyncio.sleep(0.5 * (attempt + 1))
+        await asyncio.sleep(0.5 * (attempt + 1))
     raise RuntimeError("Reddit request retry loop ended unexpectedly")
 
 
@@ -183,37 +183,67 @@ async def _fetch_html_candidates(
     return posts
 
 
-async def _fetch_rss_candidates(
+async def _fetch_archive_candidates(
     client: httpx.AsyncClient, subreddit: str, mode: str
 ) -> list[dict[str, Any]]:
-    sort = "top" if mode == "top" else "hot"
-    params = {"t": "day"} if sort == "top" else None
     response = await _get_with_retry(
         client,
-        f"{_REDDIT_BASE_URL}/r/{subreddit}/{sort}/.rss",
-        params=params,
+        _ARCTIC_SHIFT_POSTS_URL,
+        params={
+            "subreddit": subreddit,
+            "after": "1d" if mode == "top" else "3d",
+            "sort": "desc",
+            "limit": "50",
+            "over_18": "false",
+        },
     )
-    root = ElementTree.fromstring(response.content)
+    payload = response.json()
+    entries = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError("Arctic Shift did not return a post list")
+
     posts: list[dict[str, Any]] = []
-    for entry in root.findall("atom:entry", _ATOM_NS):
-        title = entry.findtext("atom:title", default="Untitled", namespaces=_ATOM_NS)
-        author = entry.findtext(
-            "atom:author/atom:name", default="unknown", namespaces=_ATOM_NS
-        )
-        link_node = entry.find("atom:link[@rel='alternate']", _ATOM_NS)
-        if link_node is None:
-            link_node = entry.find("atom:link", _ATOM_NS)
-        link = link_node.get("href", "") if link_node is not None else ""
-        posts.append(
-            {
-                "id": entry.findtext("atom:id", default=link, namespaces=_ATOM_NS),
-                "title": title,
-                "subreddit": subreddit,
-                "author": author.removeprefix("/u/"),
-                "permalink": link,
-                "metadata_available": False,
-            }
-        )
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        post_id = str(entry.get("id") or "").removeprefix("t3_")
+        title = entry.get("title")
+        author = entry.get("author")
+        selftext = entry.get("selftext")
+        if (
+            not re.fullmatch(r"[a-z0-9]+", post_id)
+            or not isinstance(title, str)
+            or not title.strip()
+            or str(entry.get("subreddit") or "").lower() != subreddit
+            or entry.get("over_18") is not False
+            or entry.get("stickied")
+            or entry.get("pinned")
+            or entry.get("promoted")
+            or entry.get("removed_by_category")
+            or author == "[deleted]"
+            or selftext in ("[removed]", "[deleted]")
+        ):
+            continue
+
+        post = {
+            "id": post_id,
+            "title": title,
+            "subreddit": subreddit,
+            "author": author,
+            "score": _parse_int(entry.get("score")),
+            "num_comments": _parse_int(entry.get("num_comments")),
+            "permalink": f"/r/{subreddit}/comments/{post_id}/",
+            "selftext": selftext,
+            "url": entry.get("url"),
+        }
+        media = entry.get("secure_media") or entry.get("media")
+        video = media.get("reddit_video") if isinstance(media, dict) else None
+        if isinstance(video, dict):
+            post["media_url"] = video.get("fallback_url")
+        posts.append(post)
+
+    if mode == "top":
+        posts.sort(key=lambda post: (post["score"], post["num_comments"]), reverse=True)
     return posts
 
 
@@ -235,14 +265,18 @@ async def _fetch_candidates(subreddit: str, mode: str) -> list[dict[str, Any]]:
             posts = await _fetch_html_candidates(client, subreddit, mode)
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning(
-                "Reddit HTML scrape failed for r/%s (%s), using RSS: %s",
+                "Reddit HTML scrape failed for r/%s (%s), using Arctic Shift: %s",
                 subreddit,
                 mode,
                 exc,
             )
-            posts = await _fetch_rss_candidates(client, subreddit, mode)
+            posts = await _fetch_archive_candidates(client, subreddit, mode)
 
-    _CANDIDATE_CACHE[cache_key] = (now, tuple(dict(post) for post in posts))
+    if posts:
+        _CANDIDATE_CACHE[cache_key] = (
+            time.monotonic(),
+            tuple(dict(post) for post in posts),
+        )
     return [dict(post) for post in posts]
 
 
@@ -259,7 +293,7 @@ def _format_post(post: dict[str, Any], index: int) -> str:
     if permalink.startswith("https://"):
         link = html.escape(permalink, quote=True)
     else:
-        link = html.escape(f"https://www.reddit.com{permalink}", quote=True)
+        link = html.escape(f"{_REDDIT_BASE_URL}{permalink}", quote=True)
     return (
         f'{index}. <a href="{link}">{title}</a>\n'
         f"   r/{subreddit} · ↑ {score} · 💬 {comments} · u/{author}"

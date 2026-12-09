@@ -147,9 +147,13 @@ user/chat identities. The schema migration runs automatically at startup.
 | `QBT_PASS` | qBittorrent password. |
 | `TMDB_API_KEY` | API Key for Movie/TV metadata (The Movie Database). |
 
-Reddit briefings scrape public old Reddit listings at low frequency and cache
-each subreddit/sort result for 30 minutes. No Reddit account or app credentials
-are required. Public RSS is used as a metadata-limited fallback.
+Reddit briefings use public Old Reddit listings when accessible. If a listing
+is unavailable, the bot queries recent posts for that subreddit from the
+[Arctic Shift public archive](https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md).
+With archive results, `top` ranks the last day's candidates by archived scores
+and comment counts, `trending` uses recent posts, and `random` samples recent posts.
+Archived counts can lag Reddit. The bot caches successful subreddit/sort results
+for 30 minutes. No Reddit account or app credentials are required.
 
 Built-in briefing groups are `fun` (`funny`, `memes`, `videos`), `tech`
 (`programming`, `technology`), and `devops` (`devops`, `cloudcomputing`,

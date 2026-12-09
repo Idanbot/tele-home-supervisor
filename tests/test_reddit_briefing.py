@@ -159,37 +159,68 @@ async def test_reddit_digest_handles_empty_and_failure(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_rss_fallback_parses_atom_safely() -> None:
-    rss = b"""<?xml version="1.0"?>
-    <feed xmlns="http://www.w3.org/2005/Atom">
-      <entry>
-        <id>post-1</id>
-        <title>Safe fallback</title>
-        <author><name>/u/redditor</name></author>
-        <link href="https://www.reddit.com/r/python/post-1"/>
-      </entry>
-    </feed>"""
-    response = httpx.Response(
-        200,
-        content=rss,
-        request=httpx.Request("GET", "https://www.reddit.com"),
+async def test_reddit_digest_uses_archive_when_old_reddit_requires_login(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(reddit_briefing, "_CANDIDATE_CACHE", {})
+    settings = RedditBriefingSettings(
+        enabled_groups=set(), custom_subreddits={"technology"}, post_count=2, mode="top"
     )
-    client = AsyncMock()
-    client.get.return_value = response
+    post = {
+        "subreddit": "technology",
+        "author": "alice",
+        "over_18": False,
+        "score": 4,
+        "num_comments": 2,
+    }
+    requested_hosts = []
 
-    posts = await reddit_briefing._fetch_rss_candidates(client, "python", "trending")
+    def respond(request: httpx.Request) -> httpx.Response:
+        requested_hosts.append(request.url.host)
+        if request.url.host == "old.reddit.com" and request.url.path != "/login/":
+            return httpx.Response(302, headers={"Location": "/login/"})
+        if request.url.host == "old.reddit.com":
+            return httpx.Response(403)
+        if request.url.host == "www.reddit.com":
+            return httpx.Response(404)
 
-    assert posts == [
-        {
-            "id": "post-1",
-            "title": "Safe fallback",
-            "subreddit": "python",
-            "author": "redditor",
-            "permalink": "https://www.reddit.com/r/python/post-1",
-            "metadata_available": False,
-        }
+        assert request.url.host == "arctic-shift.photon-reddit.com"
+        assert request.url.path == "/api/posts/search"
+        assert request.url.params["subreddit"] == "technology"
+        assert request.url.params["after"] == "1d"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {**post, "id": "one", "title": "Less activity"},
+                    {**post, "id": "two", "title": "More activity", "score": 20},
+                    {**post, "id": "three", "title": "Adult", "over_18": True},
+                    {**post, "id": "four", "title": "Pinned", "stickied": True},
+                    {
+                        **post,
+                        "id": "five",
+                        "title": "Removed",
+                        "removed_by_category": "moderator",
+                    },
+                ]
+            },
+        )
+
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **kwargs: httpx.MockTransport(respond)
+    )
+
+    result = await reddit_briefing.get_reddit_digest(settings)
+
+    assert "Reddit Radar" in result
+    assert "https://www.reddit.com/r/technology/comments/two/" in result
+    assert result.index("More activity") < result.index("Less activity")
+    assert all(title not in result for title in ("Adult", "Pinned", "Removed"))
+    assert requested_hosts == [
+        "old.reddit.com",
+        "old.reddit.com",
+        "arctic-shift.photon-reddit.com",
     ]
-    assert "↑ n/a" in reddit_briefing._format_post(posts[0], 1)
 
 
 @pytest.mark.asyncio
@@ -207,9 +238,9 @@ async def test_fetch_candidates_scrapes_and_caches(monkeypatch) -> None:
         }
     ]
     scrape = AsyncMock(return_value=scraped)
-    rss = AsyncMock()
+    archive = AsyncMock()
     monkeypatch.setattr(reddit_briefing, "_fetch_html_candidates", scrape)
-    monkeypatch.setattr(reddit_briefing, "_fetch_rss_candidates", rss)
+    monkeypatch.setattr(reddit_briefing, "_fetch_archive_candidates", archive)
 
     first = await reddit_briefing._fetch_candidates("python", "trending")
     first[0]["title"] = "mutated"
@@ -217,18 +248,4 @@ async def test_fetch_candidates_scrapes_and_caches(monkeypatch) -> None:
 
     assert second[0]["title"] == "Scraped"
     scrape.assert_awaited_once()
-    rss.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_fetch_candidates_uses_rss_when_scrape_fails(monkeypatch) -> None:
-    reddit_briefing._CANDIDATE_CACHE.clear()
-    scrape = AsyncMock(side_effect=httpx.HTTPError("blocked"))
-    fallback = [{"id": "rss", "title": "Fallback"}]
-    rss = AsyncMock(return_value=fallback)
-    monkeypatch.setattr(reddit_briefing, "_fetch_html_candidates", scrape)
-    monkeypatch.setattr(reddit_briefing, "_fetch_rss_candidates", rss)
-
-    assert await reddit_briefing._fetch_candidates("python", "top") == fallback
-    scrape.assert_awaited_once()
-    rss.assert_awaited_once()
+    archive.assert_not_awaited()
