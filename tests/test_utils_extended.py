@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 import socket
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -47,12 +48,57 @@ async def test_host_health_collects_expected_fields(monkeypatch):
         lambda path: SimpleNamespace(used=100, total=200, percent=50.0),
     )
 
-    data = await utils.host_health(["/"])
+    data = await utils.host_health(["/"], show_wan=True)
 
     assert data["lan_ip"] == "192.168.1.5"
     assert data["wan_ip"] == "8.8.8.8"
     assert data["cpu_pct"] == 12
     assert data["disks"] == ["/: 100.0 B/200.0 B (50%)"]
+
+
+@pytest.mark.asyncio
+async def test_host_health_skips_wan_lookup_by_default(monkeypatch):
+    wan_mock = AsyncMock(return_value="8.8.8.8")
+    monkeypatch.setattr(utils, "get_primary_ip", AsyncMock(return_value="192.168.1.5"))
+    monkeypatch.setattr(utils, "get_wan_ip", wan_mock)
+    monkeypatch.setattr(utils, "get_temp", AsyncMock(return_value="45C"))
+    monkeypatch.setattr(utils, "human_uptime", lambda: "1 day")
+    monkeypatch.setattr(utils.os, "getloadavg", lambda: (1.0, 2.0, 3.0))
+    monkeypatch.setattr(utils.psutil, "cpu_percent", lambda interval=0.2: 12.3)
+    monkeypatch.setattr(
+        utils.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(used=1024, total=2048, percent=50.0),
+    )
+    monkeypatch.setattr(
+        utils.psutil,
+        "disk_usage",
+        lambda path: SimpleNamespace(used=100, total=200, percent=50.0),
+    )
+
+    data = await utils.host_health(["/"])
+
+    wan_mock.assert_not_awaited()
+    assert data["lan_ip"] == "192.168.1.5"
+    assert data["wan_ip"] == "n/a"
+
+
+@pytest.mark.asyncio
+async def test_get_temp_reads_host_thermal_mount(monkeypatch, tmp_path):
+    sensor = tmp_path / "temp"
+    sensor.write_text("42500\n", encoding="utf-8")
+    real_open = builtins.open
+
+    monkeypatch.setattr(utils.os.path, "exists", lambda p: p == "/host_thermal/temp")
+
+    def fake_open(path, *args, **kwargs):
+        if path == "/host_thermal/temp":
+            return real_open(sensor, *args, **kwargs)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+
+    assert await utils.get_temp() == "42.5°C"
 
 
 @pytest.mark.asyncio

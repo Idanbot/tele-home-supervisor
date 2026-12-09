@@ -123,7 +123,16 @@ async def test_piratebay_commands_and_provider_toggles(monkeypatch):
     monkeypatch.setattr(
         torrents.torrentsources,
         "get_provider_status",
-        lambda: [{"name": "apibay", "enabled": True, "forced": False}],
+        lambda: [
+            {
+                "name": "apibay",
+                "available": True,
+                "disabled": False,
+                "enabled": True,
+                "forced": False,
+                "last_failure": None,
+            }
+        ],
     )
     monkeypatch.setattr(
         torrents.torrentsources,
@@ -178,3 +187,23 @@ def test_piratebay_keyboard_and_format_helpers():
     assert "Short" in formatted
     assert torrents._has_torrent_match({"Ubuntu ISO"}, "ubuntu") is True
     assert torrents._has_torrent_match({"Ubuntu ISO"}, "missing") is False
+
+
+@pytest.mark.asyncio
+async def test_pbprovider_and_pbtoggle_with_real_provider_status(monkeypatch):
+    monkeypatch.setattr(torrents, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(torrents.torrentsources, "_disabled_providers", set())
+    monkeypatch.setattr(torrents.torrentsources, "_forced_provider", None)
+    monkeypatch.setattr(torrents.torrentsources, "_provider_failures", {})
+    monkeypatch.setattr(torrents.torrentsources, "_last_used_provider", None)
+
+    update = DummyUpdate(chat_id=1, user_id=1)
+    await torrents.cmd_pbprovider(update, DummyContext(args=[]))
+    await torrents.cmd_pbtoggle(update, DummyContext(args=[]))
+    await torrents.cmd_pbtoggle(update, DummyContext(args=["BitSearch"]))
+    await torrents.cmd_pbprovider(update, DummyContext(args=[]))
+
+    assert "✅ BitSearch" in update.message.replies[0]
+    assert "✅ BitSearch" in update.message.replies[1]
+    assert "❌ disabled" in update.message.replies[2]
+    assert "❌ BitSearch" in update.message.replies[3]

@@ -78,7 +78,7 @@ def get_greeting(name: str = "Idan") -> str:
 
 async def get_weather() -> str:
     """Weather module using Open-Meteo with resilient fallback fetches."""
-    locations = [
+    locations: list[dict[str, float | str]] = [
         {"name": "Haifa", "lat": 32.7940, "lon": 34.9896},
         {"name": "Omer", "lat": 31.2464, "lon": 34.7961},
         {"name": "Tel Aviv", "lat": 32.0853, "lon": 34.7818},
@@ -266,7 +266,8 @@ async def _fetch_weather_payloads(
     try:
         batch_data = await _weather_request(locations)
         if len(batch_data) == len(locations):
-            return batch_data, failures
+            batch_payloads: list[dict[str, Any] | None] = list(batch_data)
+            return batch_payloads, failures
         logger.warning(
             "Weather batch response size mismatch: expected %d locations, got %d",
             len(locations),
@@ -399,7 +400,7 @@ def clean_text_for_tts(text: str) -> str:
 
 async def get_weather_for_tts() -> str:
     """Weather summary formatted for TTS with a daily average for each city."""
-    locations = [
+    locations: list[dict[str, float | str]] = [
         {"name": "Haifa", "lat": 32.7940, "lon": 34.9896},
         {"name": "Omer", "lat": 31.2464, "lon": 34.7961},
         {"name": "Tel Aviv", "lat": 32.0853, "lon": 34.7818},

@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tele_home_supervisor import torrentsources
 from tele_home_supervisor.torrentsources import (
     CLOUDSCRAPER_AVAILABLE,
     BitSearchSource,
@@ -17,6 +18,8 @@ from tele_home_supervisor.torrentsources import (
     fallback_search,
     fallback_top,
     get_enabled_sources,
+    get_provider_status,
+    toggle_provider,
 )
 
 # Sample BitSearch HTML response
@@ -385,3 +388,34 @@ class TestFallbackFunctions:
         results = await fallback_top("movies")
         assert len(results) == 1
         mock_top.assert_called_with("movies", None)
+
+
+def test_get_provider_status_schema_and_toggle(monkeypatch):
+    monkeypatch.setattr(torrentsources, "_disabled_providers", set())
+    monkeypatch.setattr(torrentsources, "_forced_provider", None)
+    monkeypatch.setattr(torrentsources, "_provider_failures", {})
+
+    statuses = get_provider_status()
+    assert statuses
+    for entry in statuses:
+        assert set(entry.keys()) == {
+            "name",
+            "available",
+            "disabled",
+            "enabled",
+            "forced",
+            "last_failure",
+        }
+        assert entry["enabled"] == (entry["available"] and not entry["disabled"])
+
+    found, now_enabled = toggle_provider("BitSearch")
+    assert found is True
+    assert now_enabled is False
+
+    updated = {entry["name"]: entry for entry in get_provider_status()}
+    assert updated["BitSearch"]["disabled"] is True
+    assert updated["BitSearch"]["enabled"] is False
+
+    found_again, re_enabled = toggle_provider("BitSearch")
+    assert found_again is True
+    assert re_enabled is True

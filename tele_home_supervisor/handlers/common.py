@@ -245,7 +245,7 @@ async def notify_owner_unauthorized_attempt(
             cutoff = now - _UNAUTHORIZED_NOTICE_COOLDOWN_S
             notices = {item: ts for item, ts in notices.items() if ts >= cutoff}
             if len(notices) >= _MAX_UNAUTHORIZED_NOTICE_KEYS:
-                oldest = min(notices, key=notices.get)
+                oldest = min(notices, key=lambda item: notices[item])
                 notices.pop(oldest, None)
             state._last_unauthorized_notice_ts = notices
         notices[key] = now

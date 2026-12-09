@@ -7,9 +7,11 @@ import os
 import secrets
 import time
 from collections import OrderedDict, deque
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from .. import services
@@ -58,7 +60,7 @@ class CFRunRecord:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, object]) -> CFRunRecord:
+    def from_dict(cls, data: dict[str, Any]) -> CFRunRecord:
         return cls(
             action=str(data.get("action", "Unknown")),
             timestamp=str(data.get("timestamp", "")),
@@ -134,7 +136,7 @@ class BotState:
     log_cache: dict[str, LogCacheEntry] = field(default_factory=dict)
     debug_cache: dict[str, list[DebugEntry]] = field(default_factory=dict)
     tmdb_cache: OrderedDict[str, TmdbCacheEntry] = field(default_factory=OrderedDict)
-    protondb_cache: OrderedDict[str, tuple[float, list[dict]]] = field(
+    protondb_cache: OrderedDict[str, tuple[float, Sequence[Mapping[str, Any]]]] = field(
         default_factory=OrderedDict
     )
     audit_log: dict[int, deque[AuditEntry]] = field(default_factory=dict)
@@ -318,11 +320,13 @@ class BotState:
     def new_protondb_key(self) -> str:
         return secrets.token_urlsafe(8)
 
-    def store_protondb_results(self, key: str, games: list[dict]) -> None:
+    def store_protondb_results(
+        self, key: str, games: Sequence[Mapping[str, Any]]
+    ) -> None:
         self.protondb_cache[key] = (time.monotonic(), games)
         self._prune_protondb_cache()
 
-    def get_protondb_results(self, key: str) -> list[dict] | None:
+    def get_protondb_results(self, key: str) -> Sequence[Mapping[str, Any]] | None:
         entry = self.protondb_cache.get(key)
         if not entry:
             return None

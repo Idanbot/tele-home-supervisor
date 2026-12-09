@@ -224,8 +224,8 @@ async def cmd_dlogs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if page is None and not as_file:
         as_file = True
     set_audit_target(context, container_name)
-    container_names = state.get_cached("containers")
-    if container_names and container_name not in container_names:
+    known_containers = state.get_cached("containers")
+    if known_containers and container_name not in known_containers:
         await reply_usage_with_suggestions(
             update,
             "/dlogs &lt;container&gt; [page] [--since <time>] [--file]",
@@ -261,9 +261,9 @@ async def cmd_dlogs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         start = max_start - (page * LOG_PAGE_STEP)
         if start < 0:
             start = 0
-    msg, keyboard, _ = _render_logs_page(container_name, lines, start, since=since)
+    msg, log_keyboard, _ = _render_logs_page(container_name, lines, start, since=since)
     await update.message.reply_text(
-        msg, parse_mode=ParseMode.HTML, reply_markup=keyboard
+        msg, parse_mode=ParseMode.HTML, reply_markup=log_keyboard
     )
 
 

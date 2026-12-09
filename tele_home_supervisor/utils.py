@@ -15,7 +15,7 @@ import shutil
 import socket
 import time
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import docker
 import psutil
@@ -30,6 +30,25 @@ logger = logging.getLogger(__name__)
 # docker client (shared, initialized lazily so importing the app does not require
 # a mounted Docker socket)
 client: DockerClient | None = None
+
+
+class HostHealth(TypedDict):
+    """Typed system health payload returned by :func:`host_health`."""
+
+    host: str
+    system: str
+    release: str
+    time: str
+    lan_ip: str
+    wan_ip: str
+    uptime: str
+    load: str
+    cpu_pct: int
+    mem_used: str
+    mem_total: str
+    mem_pct: int
+    temp: str
+    disks: list[str]
 
 
 def _get_docker_client() -> DockerClient:
@@ -128,6 +147,7 @@ async def get_wan_ip() -> str:
 
 async def get_temp() -> str:
     for path in [
+        "/host_thermal/temp",
         "/sys/class/thermal/thermal_zone0/temp",
         "/sys/class/thermal/thermal_zone1/temp",
     ]:
@@ -197,12 +217,17 @@ def human_uptime() -> str:
     return f"{d}d {h}h {m}m"
 
 
-async def host_health(watch_paths: list[str] | None = None) -> dict[str, Any]:
+async def host_health(
+    watch_paths: list[str] | None = None,
+    *,
+    show_wan: bool = False,
+) -> HostHealth:
     """Collect comprehensive system health information.
 
     Args:
         watch_paths: List of filesystem paths to monitor for disk usage.
                     Defaults to ["/", "/srv/media"] if not specified.
+        show_wan: Whether to query external services for the public WAN IP.
 
     Returns:
         Dictionary containing:
@@ -211,7 +236,7 @@ async def host_health(watch_paths: list[str] | None = None) -> dict[str, Any]:
         - release: OS release
         - time: current time with timezone
         - lan_ip: local IP address
-        - wan_ip: public IP address
+        - wan_ip: public IP address (or "n/a" when show_wan is False)
         - uptime: system uptime in human-readable format
         - load: system load averages (1m, 5m, 15m)
         - cpu_pct: CPU usage percentage
@@ -249,7 +274,7 @@ async def host_health(watch_paths: list[str] | None = None) -> dict[str, Any]:
 
     temp = await get_temp()
     lan_ip = await get_primary_ip()
-    wan_ip = await get_wan_ip()
+    wan_ip = await get_wan_ip() if show_wan else "n/a"
 
     return {
         "host": platform.node(),
@@ -326,7 +351,7 @@ async def list_container_names() -> set[str]:
 
 
 async def container_stats_rich() -> list[dict[str, str]]:
-    def _safe_int(value: object, default: int = 0) -> int:
+    def _safe_int(value: Any, default: int = 0) -> int:
         try:
             return int(value)
         except Exception:

@@ -7,6 +7,7 @@ import html
 import json
 import logging
 import time
+from datetime import timedelta
 from io import BytesIO
 from typing import Any
 
@@ -113,7 +114,12 @@ async def cmd_ask(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                             last_update_time = now
                         except RetryAfter as e:
                             # Respect Telegram flood control by backing off
-                            await asyncio.sleep(e.retry_after)
+                            retry_s = (
+                                e.retry_after.total_seconds()
+                                if isinstance(e.retry_after, timedelta)
+                                else float(e.retry_after)
+                            )
+                            await asyncio.sleep(retry_s)
                         except Exception as e:
                             logger.debug("Stream edit skipped: %s", e)
                             if "Retry in" in str(e):
@@ -164,7 +170,8 @@ async def cmd_ollamahost(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             "Example: /ollamahost http://192.168.1.20:11434",
         )
         return
-    context.user_data["ollama_host"] = host
+    if context.user_data is not None:
+        context.user_data["ollama_host"] = host
     await update.message.reply_text(f"Ollama host set to: {host}")
 
 
@@ -183,7 +190,8 @@ async def cmd_ollamamodel(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not model:
         await update.message.reply_text("Usage: /ollamamodel <model>")
         return
-    context.user_data["ollama_model"] = model
+    if context.user_data is not None:
+        context.user_data["ollama_model"] = model
     await update.message.reply_text(f"Ollama model set to: {model}")
 
 
@@ -351,9 +359,10 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 def _parse_generation_flags(
-    args: list[str], user_data: dict[str, Any]
+    args: list[str] | None, user_data: dict[str, Any] | None
 ) -> tuple[str, dict[str, Any]]:
-    overrides: dict[str, Any] = dict(user_data.get("ollama_params", {}))
+    args = args or []
+    overrides: dict[str, Any] = dict((user_data or {}).get("ollama_params", {}))
     prompt_parts: list[str] = []
     i = 0
 
@@ -395,25 +404,28 @@ def _parse_generation_flags(
         prompt_parts.append(token)
         i += 1
 
-    user_data["ollama_params"] = overrides
+    if user_data is not None:
+        user_data["ollama_params"] = overrides
     return " ".join(prompt_parts).strip(), overrides
 
 
-def _resolve_ollama_target(user_data: dict[str, Any]) -> tuple[str, str]:
-    host = user_data.get("ollama_host") or config.OLLAMA_HOST
-    model = user_data.get("ollama_model") or config.OLLAMA_MODEL
+def _resolve_ollama_target(user_data: dict[str, Any] | None) -> tuple[str, str]:
+    data = user_data or {}
+    host = data.get("ollama_host") or config.OLLAMA_HOST
+    model = data.get("ollama_model") or config.OLLAMA_MODEL
     return str(host), str(model)
 
 
 def _resolve_generation_target(
     *,
-    user_data: dict[str, Any],
+    user_data: dict[str, Any] | None,
     system_prompt: str,
     overrides: dict[str, Any],
 ) -> GenerationTarget:
-    host, model = _resolve_ollama_target(user_data)
+    data = user_data or {}
+    host, model = _resolve_ollama_target(data)
     return GenerationTarget(
-        provider=str(user_data.get("ai_provider") or "ollama"),
+        provider=str(data.get("ai_provider") or "ollama"),
         model=model,
         base_url=host,
         system_prompt=system_prompt,
@@ -673,6 +685,7 @@ async def extract_text_prompt(
             return reply.text.strip()
         if reply.caption:
             return reply.caption.strip()
+    return ""
 
 
 async def cmd_cftts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

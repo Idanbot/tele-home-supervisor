@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class TextStreamProvider(Protocol):
     """Minimal interface for providers that stream text generation."""
 
-    async def generate_stream(self, prompt: str) -> AsyncGenerator[str]:
+    def generate_stream(self, prompt: str) -> AsyncGenerator[str]:
         """Yield partial response chunks for *prompt*."""
 
 

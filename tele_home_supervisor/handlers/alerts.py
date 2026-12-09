@@ -272,23 +272,23 @@ async def cmd_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
                 parse_mode=ParseMode.HTML,
             )
             return
-        rule = state.update_alert_rule(
+        updated_rule = state.update_alert_rule(
             rule_id=rule_id,
             metric=metric,
             operator=operator,
             threshold=threshold,
             duration_s=duration_s,
         )
-        if not rule:
+        if not updated_rule:
             await update.message.reply_text(
                 "Rule not found.", parse_mode=ParseMode.HTML
             )
             return
         msg = (
-            f"Updated rule <code>{html.escape(rule.id)}</code>: "
-            f"{html.escape(rule.metric)} {html.escape(rule.operator)} "
-            f"{html.escape(format_threshold(rule.metric, rule.threshold))} "
-            f"for {html.escape(format_duration(rule.duration_s))}"
+            f"Updated rule <code>{html.escape(updated_rule.id)}</code>: "
+            f"{html.escape(updated_rule.metric)} {html.escape(updated_rule.operator)} "
+            f"{html.escape(format_threshold(updated_rule.metric, updated_rule.threshold))} "
+            f"for {html.escape(format_duration(updated_rule.duration_s))}"
         )
         await update.message.reply_text(msg, parse_mode=ParseMode.HTML)
         return

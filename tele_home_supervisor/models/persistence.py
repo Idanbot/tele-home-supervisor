@@ -12,7 +12,7 @@ import logging
 import time
 from collections import deque
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .. import config
 from . import database
@@ -302,7 +302,7 @@ def _deserialize_audit_log(state: BotState, data: dict) -> None:
     for chat_id_str, entries_raw in data.items():
         try:
             chat_id = int(chat_id_str)
-            entries = deque(maxlen=200)
+            entries: deque[AuditEntry] = deque(maxlen=200)
             for e in entries_raw:
                 entries.append(AuditEntry(**e))
             state.audit_log[chat_id] = entries
@@ -839,7 +839,7 @@ def _coerce_optional_str(value: object) -> str | None:
 # ── Alert rules / state ─────────────────────────────────────────────
 
 
-def _coerce_int(value: object) -> int | None:
+def _coerce_int(value: Any) -> int | None:
     try:
         return int(value)
     except TypeError, ValueError:

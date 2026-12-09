@@ -10,21 +10,25 @@ import html
 import io
 import re
 import time
+from collections.abc import Mapping
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
 
-def _get_fonts() -> tuple:
+def _get_fonts() -> tuple[Any, Any, Any, Any]:
     """Load fonts with fallback to default."""
     try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 12)
-        font_bold = ImageFont.truetype(
+        font: Any = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 12
+        )
+        font_bold: Any = ImageFont.truetype(
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 12
         )
-        title_font = ImageFont.truetype(
+        title_font: Any = ImageFont.truetype(
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 14
         )
-        small_font = ImageFont.truetype(
+        small_font: Any = ImageFont.truetype(
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 10
         )
     except OSError:
@@ -223,7 +227,7 @@ def render_metrics_chart(metrics: dict) -> io.BytesIO | None:
     return bio
 
 
-def render_health_chart(data: dict) -> io.BytesIO | None:
+def render_health_chart(data: Mapping[str, Any]) -> io.BytesIO | None:
     """Render host health dashboard as an image with gauges.
 
     Args:
@@ -731,7 +735,9 @@ def render_traceroute_chart(hops: list[dict]) -> io.BytesIO | None:
     return bio
 
 
-def render_alerts_chart(alerts: list[dict], rules: list = None) -> io.BytesIO | None:
+def render_alerts_chart(
+    alerts: list[dict], rules: list | None = None
+) -> io.BytesIO | None:
     """Render alert history as timeline chart.
 
     Args:

@@ -30,6 +30,7 @@ def setup_logging() -> None:
     root = logging.getLogger()
     if not root.handlers:
         handler = logging.StreamHandler()
+        formatter: logging.Formatter
         if log_format == "json":
             formatter = JsonFormatter(datefmt="%Y-%m-%dT%H:%M:%SZ")
         else:

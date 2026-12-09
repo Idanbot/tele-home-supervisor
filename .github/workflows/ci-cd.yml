@@ -57,6 +57,11 @@ jobs:
           set -o pipefail
           uv run ruff format --check . 2>&1 | tee ruff-format.log
 
+      - name: Mypy Type Check
+        run: |
+          set -o pipefail
+          uv run mypy tele_home_supervisor 2>&1 | tee mypy.log
+
       - name: Bandit Security Scan
         run: |
           set -o pipefail
@@ -115,6 +120,7 @@ jobs:
           path: |
             ruff.log
             ruff-format.log
+            mypy.log
             bandit.log
             yamllint.log
             actionlint.log
@@ -694,6 +700,7 @@ jobs:
           if [ "$STATUS_QUALITY" != "success" ]; then
             append_tail "Ruff Lint" "artifacts/quality/ruff.log" 20
             append_tail "Ruff Format" "artifacts/quality/ruff-format.log" 20
+            append_tail "Mypy" "artifacts/quality/mypy.log" 20
             append_tail "Bandit" "artifacts/quality/bandit.log" 20
             append_tail "Trivy" "artifacts/quality/trivy-fs.txt" 20
           fi

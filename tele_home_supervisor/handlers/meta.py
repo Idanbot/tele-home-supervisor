@@ -179,11 +179,11 @@ async def cmd_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         username=getattr(user, "username", None),
         user_name=full_name or getattr(user, "username", None),
     )
-    hours = ttl / 3600
-    if hours % 24 == 0 and hours >= 24:
-        duration = f"{int(hours // 24)} day{'s' if hours // 24 != 1 else ''}"
+    ttl_hours = ttl / 3600
+    if ttl_hours % 24 == 0 and ttl_hours >= 24:
+        duration = f"{int(ttl_hours // 24)} day{'s' if ttl_hours // 24 != 1 else ''}"
     else:
-        duration = f"{int(hours)} hour{'s' if int(hours) != 1 else ''}"
+        duration = f"{int(ttl_hours)} hour{'s' if int(ttl_hours) != 1 else ''}"
     await update.message.reply_text(f"✅ Authorized for {duration}.")
 
 
@@ -228,9 +228,9 @@ async def cmd_auth_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     records = sorted(state.auth_records.values(), key=lambda record: record.expires_at)
     if not records:
         records = [
-            state.auth_record_for(uid)
+            rec
             for uid in sorted(state.auth_grants)
-            if state.auth_record_for(uid) is not None
+            if (rec := state.auth_record_for(uid)) is not None
         ]
 
     if not records:

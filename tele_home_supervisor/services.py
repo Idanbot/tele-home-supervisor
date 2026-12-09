@@ -15,12 +15,14 @@ from . import piratebay, protondb, tmdb, utils
 from . import torrent as torrent_mod
 
 # Simple in-memory cache for Steam search results
-_STEAM_SEARCH_CACHE: OrderedDict[str, tuple[float, list[dict]]] = OrderedDict()
+_STEAM_SEARCH_CACHE: OrderedDict[str, tuple[float, list[protondb.SteamGame]]] = (
+    OrderedDict()
+)
 _STEAM_SEARCH_CACHE_TTL = 300  # 5 minutes
 _STEAM_SEARCH_CACHE_MAX = 50
 
 
-def _get_cached_steam_search(query: str) -> list[dict] | None:
+def _get_cached_steam_search(query: str) -> list[protondb.SteamGame] | None:
     """Get cached Steam search result if still valid."""
     query_lower = query.lower().strip()
     entry = _STEAM_SEARCH_CACHE.get(query_lower)
@@ -33,7 +35,7 @@ def _get_cached_steam_search(query: str) -> list[dict] | None:
     return results
 
 
-def _cache_steam_search(query: str, results: list[dict]) -> None:
+def _cache_steam_search(query: str, results: list[protondb.SteamGame]) -> None:
     """Cache Steam search result."""
     query_lower = query.lower().strip()
     _STEAM_SEARCH_CACHE[query_lower] = (time.monotonic(), results)
@@ -44,8 +46,8 @@ def _cache_steam_search(query: str, results: list[dict]) -> None:
 
 async def host_health(
     show_wan: bool = False, watch_paths: list[str] | None = None
-) -> dict[str, Any]:
-    return await utils.host_health(show_wan, watch_paths)
+) -> utils.HostHealth:
+    return await utils.host_health(watch_paths=watch_paths, show_wan=show_wan)
 
 
 async def get_disk_usage_stats(watch_paths: list[str]) -> list[dict]:
@@ -118,43 +120,43 @@ async def speedtest_download(mb: int = 100) -> str:
 
 async def piratebay_top(
     category: str | None = None, debug_sink=None
-) -> list[dict[str, object]]:
+) -> list[dict[str, Any]]:
     return await piratebay.top(category, debug_sink)
 
 
-async def piratebay_search(query: str, debug_sink=None) -> list[dict[str, object]]:
+async def piratebay_search(query: str, debug_sink=None) -> list[dict[str, Any]]:
     return await piratebay.search(query, debug_sink)
 
 
-async def piratebay_site_search(query: str, debug_sink=None) -> list[dict[str, object]]:
+async def piratebay_site_search(query: str, debug_sink=None) -> list[dict[str, Any]]:
     return await piratebay.search_site(query, debug_sink)
 
 
-async def tmdb_trending_movies(page: int = 1) -> dict[str, object]:
+async def tmdb_trending_movies(page: int = 1) -> dict[str, Any]:
     return await tmdb.trending_movies(page)
 
 
-async def tmdb_trending_shows(page: int = 1) -> dict[str, object]:
+async def tmdb_trending_shows(page: int = 1) -> dict[str, Any]:
     return await tmdb.trending_shows(page)
 
 
-async def tmdb_in_cinema(page: int = 1) -> dict[str, object]:
+async def tmdb_in_cinema(page: int = 1) -> dict[str, Any]:
     return await tmdb.in_cinema(page)
 
 
-async def tmdb_search_multi(query: str, page: int = 1) -> dict[str, object]:
+async def tmdb_search_multi(query: str, page: int = 1) -> dict[str, Any]:
     return await tmdb.search_multi(query, page)
 
 
-async def tmdb_movie_details(movie_id: int) -> dict[str, object]:
+async def tmdb_movie_details(movie_id: int) -> dict[str, Any]:
     return await tmdb.movie_details(movie_id)
 
 
-async def tmdb_tv_details(tv_id: int) -> dict[str, object]:
+async def tmdb_tv_details(tv_id: int) -> dict[str, Any]:
     return await tmdb.tv_details(tv_id)
 
 
-async def protondb_search(query: str) -> list[dict[str, object]]:
+async def protondb_search(query: str) -> list[protondb.SteamGame]:
     """Search Steam games with caching."""
     cached = _get_cached_steam_search(query)
     if cached:
@@ -165,11 +167,11 @@ async def protondb_search(query: str) -> list[dict[str, object]]:
     return games
 
 
-async def protondb_summary(appid: int | str) -> dict[str, object] | None:
+async def protondb_summary(appid: int | str) -> protondb.ProtonDBSummary | None:
     return await protondb.get_protondb_summary(appid)
 
 
-async def steam_app_details(appid: int | str) -> dict[str, object] | None:
+async def steam_app_details(appid: int | str) -> protondb.SteamAppDetails | None:
     return await protondb.get_steam_app_details(appid)
 
 
@@ -281,7 +283,7 @@ def _call_with_mgr(method_name: str, *args, **kwargs) -> str:
         if not callable(method):
             return "Internal error: invalid torrent operation"
         try:
-            return method(*args, **kwargs)
+            return str(method(*args, **kwargs))
         except Exception:
             if attempt == 0:
                 torrent_mod.reset_manager()

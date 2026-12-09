@@ -6,6 +6,8 @@ import asyncio
 import html
 import logging
 import time
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
@@ -63,7 +65,9 @@ def build_tmdb_keyboard(
     return InlineKeyboardMarkup(buttons)
 
 
-def build_protondb_keyboard(key: str, games: list[dict]) -> InlineKeyboardMarkup:
+def build_protondb_keyboard(
+    key: str, games: Sequence[Mapping[str, Any]]
+) -> InlineKeyboardMarkup:
     buttons: list[list[InlineKeyboardButton]] = []
     for idx, game in enumerate(games):
         name = str(game.get("name") or "Unknown")
@@ -271,13 +275,13 @@ async def handle_protondb_info(query, context, data: str) -> None:
         return_exceptions=True,
     )
 
-    if isinstance(protondb_data, Exception):
+    if isinstance(protondb_data, BaseException):
         logger.debug("ProtonDB fetch failed: %s", protondb_data)
         protondb_data = None
-    if isinstance(steam_data, Exception):
+    if isinstance(steam_data, BaseException):
         logger.debug("Steam details fetch failed: %s", steam_data)
         steam_data = None
-    if isinstance(player_count, Exception):
+    if isinstance(player_count, BaseException):
         logger.debug("Steam player count fetch failed: %s", player_count)
         player_count = None
 
@@ -339,7 +343,7 @@ async def handle_protondb_info(query, context, data: str) -> None:
 
     if header_image:
         try:
-            state: BotState = get_state(context.application)
+            state = get_state(context.application)
             await tracked_reply_photo(
                 query.message,
                 state,

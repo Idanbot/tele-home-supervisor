@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 
@@ -39,13 +39,15 @@ async def test_async_service_wrappers_delegate_to_utils(monkeypatch):
         "speedtest_download": "Rate: 1 Mb/s",
     }
     for name, value in delegates.items():
+        target_fn = getattr(services.utils, name)
         monkeypatch.setattr(
             services.utils,
             name,
-            AsyncMock(side_effect=make_fake(name, value)),
+            create_autospec(target_fn, side_effect=make_fake(name, value)),
         )
 
     assert await services.host_health(True, ["/"]) == {"ok": True}
+    assert ("host_health", (), {"watch_paths": ["/"], "show_wan": True}) in calls
     assert await services.get_disk_usage_stats(["/"]) == [{"path": "/"}]
     assert await services.ping_host("host", 2) == "pong"
     assert await services.list_containers() == [{"name": "app"}]
@@ -71,59 +73,66 @@ async def test_external_service_wrappers_and_steam_cache(monkeypatch):
     monkeypatch.setattr(
         services.piratebay,
         "top",
-        AsyncMock(return_value=[{"name": "top"}]),
+        create_autospec(services.piratebay.top, return_value=[{"name": "top"}]),
     )
     monkeypatch.setattr(
         services.piratebay,
         "search",
-        AsyncMock(return_value=[{"name": "search"}]),
+        create_autospec(services.piratebay.search, return_value=[{"name": "search"}]),
     )
     monkeypatch.setattr(
         services.tmdb,
         "trending_movies",
-        AsyncMock(return_value={"movies": []}),
+        create_autospec(services.tmdb.trending_movies, return_value={"movies": []}),
     )
     monkeypatch.setattr(
         services.tmdb,
         "trending_shows",
-        AsyncMock(return_value={"shows": []}),
+        create_autospec(services.tmdb.trending_shows, return_value={"shows": []}),
     )
     monkeypatch.setattr(
         services.tmdb,
         "in_cinema",
-        AsyncMock(return_value={"cinema": []}),
+        create_autospec(services.tmdb.in_cinema, return_value={"cinema": []}),
     )
     monkeypatch.setattr(
         services.tmdb,
         "search_multi",
-        AsyncMock(return_value={"results": []}),
+        create_autospec(services.tmdb.search_multi, return_value={"results": []}),
     )
     monkeypatch.setattr(
         services.tmdb,
         "movie_details",
-        AsyncMock(return_value={"id": 1}),
+        create_autospec(services.tmdb.movie_details, return_value={"id": 1}),
     )
     monkeypatch.setattr(
         services.tmdb,
         "tv_details",
-        AsyncMock(return_value={"id": 2}),
+        create_autospec(services.tmdb.tv_details, return_value={"id": 2}),
     )
-    steam_search = AsyncMock(return_value=[{"appid": 1, "name": "Game"}])
+    steam_search = create_autospec(
+        services.protondb.search_steam_games,
+        return_value=[{"appid": "1", "name": "Game"}],
+    )
     monkeypatch.setattr(services.protondb, "search_steam_games", steam_search)
     monkeypatch.setattr(
         services.protondb,
         "get_protondb_summary",
-        AsyncMock(return_value={"tier": "gold"}),
+        create_autospec(
+            services.protondb.get_protondb_summary, return_value={"tier": "gold"}
+        ),
     )
     monkeypatch.setattr(
         services.protondb,
         "get_steam_app_details",
-        AsyncMock(return_value={"name": "Game"}),
+        create_autospec(
+            services.protondb.get_steam_app_details, return_value={"name": "Game"}
+        ),
     )
     monkeypatch.setattr(
         services.protondb,
         "get_steam_player_count",
-        AsyncMock(return_value=42),
+        create_autospec(services.protondb.get_steam_player_count, return_value=42),
     )
 
     services._STEAM_SEARCH_CACHE.clear()
@@ -136,8 +145,10 @@ async def test_external_service_wrappers_and_steam_cache(monkeypatch):
     assert await services.tmdb_search_multi("matrix", 3) == {"results": []}
     assert await services.tmdb_movie_details(1) == {"id": 1}
     assert await services.tmdb_tv_details(2) == {"id": 2}
-    assert await services.protondb_search("Portal") == [{"appid": 1, "name": "Game"}]
-    assert await services.protondb_search(" portal ") == [{"appid": 1, "name": "Game"}]
+    assert await services.protondb_search("Portal") == [{"appid": "1", "name": "Game"}]
+    assert await services.protondb_search(" portal ") == [
+        {"appid": "1", "name": "Game"}
+    ]
     steam_search.assert_awaited_once()
     assert await services.protondb_summary(1) == {"tier": "gold"}
     assert await services.steam_app_details(1) == {"name": "Game"}

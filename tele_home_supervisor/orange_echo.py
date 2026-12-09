@@ -172,7 +172,7 @@ class OrangeEchoClient:
         if self._client is not None and not self._client.is_closed:
             await self._client.aclose()
 
-    async def get_allowances(self) -> dict[str, object]:
+    async def get_allowances(self) -> dict[str, Any]:
         """Fetch current daily allowances / usage status."""
         response = await self.client.get("/v1/allowances")
         self._raise_for_api_error(response)
@@ -320,7 +320,7 @@ class OrangeEchoClient:
         raise OrangeEchoError(response.status_code, code, message)
 
 
-def extract_total_neurons(data: dict[str, object]) -> int:
+def extract_total_neurons(data: dict[str, Any]) -> int:
     """Extract total used neurons count from Cloudflare allowance JSON."""
     if not isinstance(data, dict):
         return 0

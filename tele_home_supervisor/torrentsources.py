@@ -17,6 +17,7 @@ import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Callable
+from typing import TypedDict
 from urllib.parse import quote, unquote
 
 import httpx
@@ -136,9 +137,20 @@ def toggle_provider(name: str) -> tuple[bool, bool]:
     return False, False
 
 
-def get_provider_status() -> list[dict]:
+class ProviderStatus(TypedDict):
+    """Status payload returned for each configured torrent provider."""
+
+    name: str
+    available: bool
+    disabled: bool
+    enabled: bool
+    forced: bool
+    last_failure: str | None
+
+
+def get_provider_status() -> list[ProviderStatus]:
     """Get status of all providers."""
-    result = []
+    result: list[ProviderStatus] = []
     for source in SOURCES:
         # Check if the source is actually available (e.g., cloudscraper)
         is_available = source.enabled
@@ -150,6 +162,7 @@ def get_provider_status() -> list[dict]:
                 "name": source.name,
                 "available": is_available,
                 "disabled": is_disabled,
+                "enabled": bool(is_available and not is_disabled),
                 "forced": is_forced,
                 "last_failure": last_failure,
             }

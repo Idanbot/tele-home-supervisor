@@ -6,6 +6,7 @@ import html
 import logging
 import re
 from collections.abc import Iterable
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -117,7 +118,7 @@ async def _fetch(url: str) -> str:
     return resp.text
 
 
-async def _fetch_json(url: str) -> list[dict[str, object]]:
+async def _fetch_json(url: str) -> list[dict[str, Any]]:
     logger.debug("piratebay fetch json: %s", url)
     headers = {
         "User-Agent": config.settings.TPB_USER_AGENT,
@@ -161,8 +162,8 @@ def _is_no_results(html_text: str) -> bool:
     return bool(_NO_RESULTS_RE.search(html_text))
 
 
-def _parse_rows(html_text: str) -> list[dict[str, object]]:
-    results: list[dict[str, object]] = []
+def _parse_rows(html_text: str) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
     for row in _ROW_RE.findall(html_text):
         magnet_match = _MAGNET_RE.search(row)
         name_match = _NAME_RE.search(row)
@@ -189,9 +190,7 @@ def _parse_rows(html_text: str) -> list[dict[str, object]]:
     return results
 
 
-def _top_n(
-    results: Iterable[dict[str, object]], n: int = 10
-) -> list[dict[str, object]]:
+def _top_n(results: Iterable[dict[str, Any]], n: int = 10) -> list[dict[str, Any]]:
     return sorted(results, key=lambda r: int(r.get("seeders", 0)), reverse=True)[:n]
 
 
@@ -201,8 +200,8 @@ def _magnet_from_hash(info_hash: str, name: str) -> str:
     return f"magnet:?xt=urn:btih:{info_hash}&dn={dn}{trackers}"
 
 
-def _api_to_results(items: list[dict[str, object]]) -> list[dict[str, object]]:
-    results: list[dict[str, object]] = []
+def _api_to_results(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -226,7 +225,7 @@ def _api_to_results(items: list[dict[str, object]]) -> list[dict[str, object]]:
     return results
 
 
-async def _api_top(category: str | None, debug_sink=None) -> list[dict[str, object]]:
+async def _api_top(category: str | None, debug_sink=None) -> list[dict[str, Any]]:
     cat = resolve_category(category) or 0
     for base in _api_base_candidates():
         url = f"{base}/precompiled/data_top100_{cat}.json"
@@ -245,7 +244,7 @@ async def _api_top(category: str | None, debug_sink=None) -> list[dict[str, obje
 
 async def _api_search(
     query: str, category: str | None = None, debug_sink=None
-) -> list[dict[str, object]]:
+) -> list[dict[str, Any]]:
     q = (query or "").strip()
     if not q:
         return []
@@ -265,7 +264,7 @@ async def _api_search(
     return []
 
 
-async def top(category: str | None, debug_sink=None) -> list[dict[str, object]]:
+async def top(category: str | None, debug_sink=None) -> list[dict[str, Any]]:
     from tele_home_supervisor import torrentsources
 
     top_mode = resolve_top_mode(category)
@@ -315,7 +314,7 @@ async def top(category: str | None, debug_sink=None) -> list[dict[str, object]]:
 
 async def _search_html(
     query: str, debug_sink=None
-) -> tuple[list[dict[str, object]], bool]:
+) -> tuple[list[dict[str, Any]], bool]:
     from tele_home_supervisor import torrentsources
 
     q = (query or "").strip()
@@ -343,13 +342,13 @@ async def _search_html(
     return [], False
 
 
-async def search_site(query: str, debug_sink=None) -> list[dict[str, object]]:
+async def search_site(query: str, debug_sink=None) -> list[dict[str, Any]]:
     """Search only the live Pirate Bay HTML page, without fallback providers."""
     results, _ = await _search_html(query, debug_sink)
     return results
 
 
-async def search(query: str, debug_sink=None) -> list[dict[str, object]]:
+async def search(query: str, debug_sink=None) -> list[dict[str, Any]]:
     from tele_home_supervisor import torrentsources
 
     q = (query or "").strip()

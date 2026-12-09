@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import logging
+from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -249,7 +250,7 @@ async def cmd_subscribe(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 def _build_piratebay_keyboard(
-    state: BotState, results: list[dict[str, object]]
+    state: BotState, results: list[dict[str, Any]]
 ) -> InlineKeyboardMarkup | None:
     buttons = []
     for idx, item in enumerate(results, start=1):
@@ -269,7 +270,7 @@ def _build_piratebay_keyboard(
     return InlineKeyboardMarkup(buttons)
 
 
-def _format_piratebay_list(title: str, results: list[dict[str, object]]) -> str:
+def _format_piratebay_list(title: str, results: list[dict[str, Any]]) -> str:
     lines = [f"<b>{html.escape(title)}</b>"]
     for idx, item in enumerate(results, start=1):
         name = html.escape(str(item.get("name", "Unknown")))
@@ -371,7 +372,7 @@ async def cmd_pbsearch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     )
 
 
-async def cmd_pbprovider(update, context) -> None:
+async def cmd_pbprovider(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show or set the forced torrent provider."""
     if not await guard_sensitive(update, context):
         return

@@ -5,6 +5,8 @@ from __future__ import annotations
 import html
 import math
 import time
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 # Re-export chart functions so existing ``view.render_*_chart`` calls keep
 # working without touching every call-site.  New code should import from
@@ -62,7 +64,7 @@ def chunk(msg: str, size: int = 4000) -> list[str]:
     return chunks
 
 
-def render_host_health(data: dict, show_wan: bool = False) -> str:
+def render_host_health(data: Mapping[str, Any], show_wan: bool = False) -> str:
     lines = [
         f"{bold('Host:')} {code(data['host'])} <i>{html.escape(data['system'])} {html.escape(data['release'])}</i>",
         f"{bold('Time:')} {html.escape(data['time'])}",
@@ -229,7 +231,7 @@ def _render_torrent_lines(torrents: list[dict]) -> list[str]:
     return parts
 
 
-def render_protondb_list(title: str, games: list[dict]) -> str:
+def render_protondb_list(title: str, games: Sequence[Mapping[str, Any]]) -> str:
     if not games:
         return "<i>No games found.</i>"
     lines = [bold(title)]

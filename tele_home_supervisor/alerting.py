@@ -10,6 +10,7 @@ import re
 import shutil
 import time
 from dataclasses import dataclass
+from typing import Any
 
 import psutil
 
@@ -382,7 +383,7 @@ async def collect_alert_metrics(state: BotState) -> dict[str, AlertMetricValue]:
     }
 
 
-def _compare(operator: str, left: object, right: object) -> bool:
+def _compare(operator: str, left: Any, right: Any) -> bool:
     if left is None or right is None:
         return False
     if operator in {"=", "=="}:

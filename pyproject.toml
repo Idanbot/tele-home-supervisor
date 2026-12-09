@@ -30,6 +30,7 @@ dev = [
     "bandit>=1.9.3",
     "pre-commit>=4.0.0",
     "ruff-lsp>=0.0.62",
+    "mypy>=1.15.0",
 ]
 
 [tool.ruff]
@@ -65,6 +66,11 @@ addopts = "--cov=tele_home_supervisor --cov-report=term-missing --cov-fail-under
 
 [tool.coverage.run]
 data_file = "/tmp/tele-home-supervisor.coverage"
+
+[tool.mypy]
+python_version = "3.14"
+ignore_missing_imports = true
+disable_error_code = ["union-attr"]
 
 [build-system]
 requires = ["hatchling"]

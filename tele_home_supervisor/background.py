@@ -7,9 +7,11 @@ import html
 import logging
 import tempfile
 import time
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from telegram.constants import ParseMode
@@ -169,7 +171,7 @@ def _snapshot_torrents() -> dict[str, TorrentSnapshot] | None:
     if mgr is None or mgr.qbt_client is None:
         return None
     try:
-        torrents = mgr.qbt_client.torrents_info() or []
+        torrents: Sequence[Any] = mgr.qbt_client.torrents_info() or []
     except Exception:
         logger.exception("Failed to query torrents_info()")
         reset_manager()

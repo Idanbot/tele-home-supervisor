@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from conftest import DummyContext, DummyUpdate
 
+from tele_home_supervisor import utils
 from tele_home_supervisor.handlers import system
 from tele_home_supervisor.handlers.common import get_state
 
@@ -96,3 +98,40 @@ def test_draw_bar_clamps():
     assert system._draw_bar(-10, length=4) == "░░░░"
     assert system._draw_bar(50, length=4) == "██░░"
     assert system._draw_bar(150, length=4) == "████"
+
+
+@pytest.mark.asyncio
+async def test_cmd_health_end_to_end_real_service_and_utils(monkeypatch):
+    monkeypatch.setattr(system, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(system.view, "render_health_chart", lambda data: None)
+    monkeypatch.setattr(utils, "get_primary_ip", AsyncMock(return_value="192.168.1.5"))
+    wan_mock = AsyncMock(return_value="203.0.113.10")
+    monkeypatch.setattr(utils, "get_wan_ip", wan_mock)
+    monkeypatch.setattr(utils, "get_temp", AsyncMock(return_value="42.5°C"))
+    monkeypatch.setattr(utils, "human_uptime", lambda: "2d 1h 0m")
+    monkeypatch.setattr(utils.os, "getloadavg", lambda: (0.5, 0.4, 0.3))
+    monkeypatch.setattr(utils.psutil, "cpu_percent", lambda interval=0.5: 15.0)
+    monkeypatch.setattr(
+        utils.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(used=1024, total=2048, percent=50.0),
+    )
+    monkeypatch.setattr(
+        utils.psutil,
+        "disk_usage",
+        lambda path: SimpleNamespace(used=100, total=200, percent=50.0),
+    )
+    monkeypatch.setattr(system.config, "WATCH_PATHS", ["/"])
+
+    monkeypatch.setattr(system.config, "SHOW_WAN", False)
+    update_no_wan = DummyUpdate(chat_id=1, user_id=1)
+    await system.cmd_health(update_no_wan, DummyContext())
+    wan_mock.assert_not_awaited()
+    assert "192.168.1.5" in update_no_wan.message.replies[-1]
+    assert "203.0.113.10" not in update_no_wan.message.replies[-1]
+
+    monkeypatch.setattr(system.config, "SHOW_WAN", True)
+    update_with_wan = DummyUpdate(chat_id=1, user_id=1)
+    await system.cmd_health(update_with_wan, DummyContext())
+    wan_mock.assert_awaited_once()
+    assert "203.0.113.10" in update_with_wan.message.replies[-1]

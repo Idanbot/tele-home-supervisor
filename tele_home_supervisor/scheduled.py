@@ -476,7 +476,7 @@ async def _fetch_gog_free_games_uncached() -> tuple[str, list[str]]:
     """Fetch current GOG giveaway games."""
     try:
         url = "https://www.gog.com/games/ajax/filtered"
-        params = {
+        params: dict[str, str | int] = {
             "mediaType": "game",
             "page": 1,
             "price": "free",

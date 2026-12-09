@@ -118,9 +118,9 @@ async def handle_callback_query(update, context) -> None:
         if data.startswith("alerts:"):
             if not await guard_sensitive(update, context):
                 return
-            payload = _parse_alerts_payload(data)
-            if payload:
-                action, rule_id = payload
+            alert_payload = _parse_alerts_payload(data)
+            if alert_payload:
+                action, rule_id = alert_payload
                 await _run_audit_action(
                     update,
                     context,
@@ -135,9 +135,9 @@ async def handle_callback_query(update, context) -> None:
 
         # --- Docker / Logs ---------------------------------------------------
         elif data.startswith("dlogs:page:"):
-            payload = cb_docker._parse_log_page_payload(data, "dlogs:page:")
-            if payload:
-                container, start, since = payload
+            log_payload = cb_docker._parse_log_page_payload(data, "dlogs:page:")
+            if log_payload:
+                container, start, since = log_payload
                 await _run_audit_action(
                     update,
                     context,
@@ -148,9 +148,9 @@ async def handle_callback_query(update, context) -> None:
                     ),
                 )
         elif data.startswith("dlogs:refresh:"):
-            payload = cb_docker._parse_log_page_payload(data, "dlogs:refresh:")
-            if payload:
-                container, start, since = payload
+            log_payload = cb_docker._parse_log_page_payload(data, "dlogs:refresh:")
+            if log_payload:
+                container, start, since = log_payload
                 await _run_audit_action(
                     update,
                     context,
@@ -163,9 +163,9 @@ async def handle_callback_query(update, context) -> None:
         elif data.startswith("dlogs:file:"):
             if not await guard_sensitive(update, context):
                 return
-            payload = cb_docker._parse_log_page_payload(data, "dlogs:file:")
-            if payload:
-                container, _, since = payload
+            log_payload = cb_docker._parse_log_page_payload(data, "dlogs:file:")
+            if log_payload:
+                container, _, since = log_payload
                 await _run_audit_action(
                     update,
                     context,

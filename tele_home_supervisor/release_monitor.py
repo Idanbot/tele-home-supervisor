@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+from typing import Any
 from urllib.parse import quote_plus
 
 from . import services
@@ -73,8 +74,8 @@ def _is_rejected_release(name: str) -> bool:
 
 
 def select_match(
-    watch: ReleaseWatch, results: list[dict[str, object]]
-) -> dict[str, object] | None:
+    watch: ReleaseWatch, results: list[dict[str, Any]]
+) -> dict[str, Any] | None:
     accepted = []
     for result in results:
         name = str(result.get("name") or "")
@@ -95,12 +96,12 @@ def select_match(
     return max(accepted, key=lambda item: int(item.get("seeders") or 0))
 
 
-async def check_watch(watch: ReleaseWatch) -> dict[str, object] | None:
+async def check_watch(watch: ReleaseWatch) -> dict[str, Any] | None:
     results = await services.piratebay_site_search(watch.query)
     return select_match(watch, results)
 
 
-def format_match(watch: ReleaseWatch, match: dict[str, object]) -> str:
+def format_match(watch: ReleaseWatch, match: dict[str, Any]) -> str:
     name = html.escape(str(match.get("name") or watch.query))
     quality = match.get("quality")
     quality_text = f" · {html.escape(str(quality))}" if quality else ""

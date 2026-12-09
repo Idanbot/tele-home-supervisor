@@ -140,7 +140,7 @@ class TorrentManager:
 
         try:
             try:
-                self.qbt_client = qbittorrentapi.Client(
+                self.qbt_client = qbittorrentapi.Client(  # type: ignore[call-arg]
                     host=self._base_url,
                     username=self.username,
                     password=self.password,
