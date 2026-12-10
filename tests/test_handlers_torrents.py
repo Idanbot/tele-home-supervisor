@@ -137,6 +137,7 @@ async def test_pbsearch_results_and_select(monkeypatch):
 
     monkeypatch.setattr(torrents, "guard_sensitive", allow_guard)
     monkeypatch.setattr(callbacks, "allowed", lambda u: True)
+    monkeypatch.setattr(callbacks, "guard_sensitive", allow_guard)
 
     # Mock services.piratebay_search
     async def mock_search(query, debug_sink=None):

@@ -127,3 +127,56 @@ async def test_cmd_auth_cooldown_after_five_failures(monkeypatch) -> None:
     assert "Too many failed auth attempts" in update.message.replies[-1]
     state = get_state(context.application)
     assert state.auth_cooldown_until(123) is not None
+
+
+@pytest.mark.asyncio
+async def test_cmd_auth_exponential_backoff_cooldown_message(monkeypatch) -> None:
+    monkeypatch.setattr(config, "ALLOWED", {123})
+    monkeypatch.setattr(config, "BOT_AUTH_TOTP_SECRET", "BASE32")
+    monkeypatch.setattr(meta, "_FAILED_AUTH_LIMIT", 1)
+
+    class DummyTotp:
+        def __init__(self, secret: str) -> None:
+            self.secret = secret
+
+        def verify(self, otp: str, valid_window: int = 0) -> bool:
+            return False
+
+    monkeypatch.setattr(meta.pyotp, "TOTP", DummyTotp)
+
+    context = DummyContext(args=["123456"])
+    state = get_state(context.application)
+
+    # First lockout via invalid TOTP: 1h 0m
+    update_first = DummyUpdate(chat_id=123, user_id=123)
+    await meta.cmd_auth(update_first, context)
+    assert update_first.message.replies == [
+        "⏳ Too many failed auth attempts. Try again in 1h 0m."
+    ]
+    assert state.auth_backoff_level[123] == 1
+
+    # Clear active cooldown while keeping backoff_level=1 -> 2h 0m via non-digit code
+    state.auth_cooldowns.pop(123, None)
+    context.args = ["bad"]
+    update_second = DummyUpdate(chat_id=123, user_id=123)
+    await meta.cmd_auth(update_second, context)
+    assert update_second.message.replies == [
+        "⏳ Too many failed auth attempts. Try again in 2h 0m."
+    ]
+    assert state.auth_backoff_level[123] == 2
+
+    # Active cooldown inquiry still formats remaining ~2h duration
+    update_check = DummyUpdate(chat_id=123, user_id=123)
+    await meta.cmd_auth(update_check, context)
+    assert update_check.message.replies == [
+        "⏳ Too many failed auth attempts. Try again in 2h 0m."
+    ]
+
+    # Clear active cooldown while keeping backoff_level=2 -> 4h 0m via invalid TOTP
+    state.auth_cooldowns.pop(123, None)
+    context.args = ["123456"]
+    update_third = DummyUpdate(chat_id=123, user_id=123)
+    await meta.cmd_auth(update_third, context)
+    assert update_third.message.replies == [
+        "⏳ Too many failed auth attempts. Try again in 4h 0m."
+    ]

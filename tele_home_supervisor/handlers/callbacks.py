@@ -50,6 +50,7 @@ from .cb_media import (  # noqa: F401
 )
 from .cb_torrents import (  # noqa: F401
     TORRENT_PAGE_SIZE,
+    build_torrent_delete_confirm_keyboard,
     build_torrent_keyboard,
     normalize_torrent_page,
     paginate_torrents,
@@ -92,6 +93,26 @@ def _parse_alerts_payload(data: str) -> tuple[str, str] | None:
 # ---------------------------------------------------------------------------
 
 
+_NOOP_CALLBACKS = frozenset({"dlogs:noop", "docker:noop", "torrent:noop"})
+_SENSITIVE_CALLBACK_PREFIXES = (
+    "alerts:",
+    "dlogs:",
+    "dhealth:",
+    "dstats:",
+    "docker:",
+    "tstop:",
+    "tstart:",
+    "tinfo:",
+    "tdelete:",
+    "tdelete_confirm:",
+    "tdelete_cancel:",
+    "torrent:",
+    "pbmagnet:",
+    "pbselect:",
+    "pbadd:",
+)
+
+
 async def handle_callback_query(update, context) -> None:
     query = update.callback_query
     state = get_state(context.application)
@@ -114,10 +135,13 @@ async def handle_callback_query(update, context) -> None:
         if data.startswith("pc1:"):
             await pc.handle_pc_callback(update, context)
             return
-        # --- Alerts ----------------------------------------------------------
-        if data.startswith("alerts:"):
+        if data in _NOOP_CALLBACKS:
+            return
+        if data.startswith(_SENSITIVE_CALLBACK_PREFIXES):
             if not await guard_sensitive(update, context):
                 return
+        # --- Alerts ----------------------------------------------------------
+        if data.startswith("alerts:"):
             alert_payload = _parse_alerts_payload(data)
             if alert_payload:
                 action, rule_id = alert_payload
@@ -161,8 +185,6 @@ async def handle_callback_query(update, context) -> None:
                     ),
                 )
         elif data.startswith("dlogs:file:"):
-            if not await guard_sensitive(update, context):
-                return
             log_payload = cb_docker._parse_log_page_payload(data, "dlogs:file:")
             if log_payload:
                 container, _, since = log_payload
@@ -190,8 +212,6 @@ async def handle_callback_query(update, context) -> None:
                 None,
                 cb_docker.handle_dlogs_list(query, context, 0),
             )
-        elif data == "dlogs:noop":
-            return
         elif data.startswith("dlogs:"):
             container = data[6:]
             await _run_audit_action(
@@ -245,13 +265,9 @@ async def handle_callback_query(update, context) -> None:
                 str(page),
                 cb_docker.handle_docker_page(query, context, page),
             )
-        elif data == "docker:noop":
-            return
 
         # --- Torrents --------------------------------------------------------
         elif data.startswith("tstop:"):
-            if not await guard_sensitive(update, context):
-                return
             torrent_hash = data[6:]
             await _run_audit_action(
                 update,
@@ -261,8 +277,6 @@ async def handle_callback_query(update, context) -> None:
                 cb_torrents.handle_torrent_stop(query, context, torrent_hash),
             )
         elif data.startswith("tstart:"):
-            if not await guard_sensitive(update, context):
-                return
             torrent_hash = data[7:]
             await _run_audit_action(
                 update,
@@ -281,8 +295,6 @@ async def handle_callback_query(update, context) -> None:
                 cb_torrents.handle_torrent_info(query, context, torrent_hash),
             )
         elif data.startswith("tdelete:"):
-            if not await guard_sensitive(update, context):
-                return
             torrent_hash = data[8:]
             await _run_audit_action(
                 update,
@@ -290,6 +302,24 @@ async def handle_callback_query(update, context) -> None:
                 "tdelete",
                 torrent_hash,
                 cb_torrents.handle_torrent_delete(query, context, torrent_hash),
+            )
+        elif data.startswith("tdelete_confirm:"):
+            torrent_hash = data[len("tdelete_confirm:") :]
+            await _run_audit_action(
+                update,
+                context,
+                "tdelete_confirm",
+                torrent_hash,
+                cb_torrents.handle_torrent_delete_confirm(query, context, torrent_hash),
+            )
+        elif data.startswith("tdelete_cancel:"):
+            torrent_hash = data[len("tdelete_cancel:") :]
+            await _run_audit_action(
+                update,
+                context,
+                "tdelete_cancel",
+                torrent_hash,
+                cb_torrents.handle_torrent_delete_cancel(query, context, torrent_hash),
             )
         elif data == "torrent:refresh":
             await _run_audit_action(
@@ -317,8 +347,6 @@ async def handle_callback_query(update, context) -> None:
                 str(page),
                 cb_torrents.handle_torrent_page(query, context, page),
             )
-        elif data == "torrent:noop":
-            return
 
         # --- Media (TMDB, ProtonDB, PirateBay, Games) -----------------------
         elif data.startswith("games:"):
@@ -349,8 +377,6 @@ async def handle_callback_query(update, context) -> None:
                 cb_media.handle_piratebay_select(query, context, key),
             )
         elif data.startswith("pbadd:"):
-            if not await guard_sensitive(update, context):
-                return
             key = data[len("pbadd:") :]
             await _run_audit_action(
                 update,

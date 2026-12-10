@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import html
+import ipaddress
 import json
 import logging
+import os
+import re
 import time
 from datetime import timedelta
 from io import BytesIO
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -31,7 +35,13 @@ from ..orange_echo import (
     track_cf_action,
 )
 from ..utils import split_telegram_message
-from .common import get_state, guard, tracked_reply_photo, tracked_reply_voice
+from .common import (
+    get_state,
+    guard,
+    guard_sensitive,
+    tracked_reply_photo,
+    tracked_reply_voice,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +50,22 @@ STREAM_MIN_TOKENS = 12
 PULL_TIMEOUT_S = 1800.0
 PULL_UPDATE_INTERVAL = 180.0
 _OLLAMA_PULL_KEY = "ollama_pull_state"
+_OLLAMA_HOST_USAGE = (
+    "Usage: /ollamahost <http://host:port>\n"
+    "Example: /ollamahost http://192.168.1.20:11434"
+)
+_BLOCKED_OLLAMA_PORTS = frozenset({2375, 2376})
+_BLOCKED_OLLAMA_HOSTS = frozenset(
+    {
+        "docker-proxy",
+        "rpi-telebot-docker-proxy",
+        "metadata.google.internal",
+        "metadata",
+    }
+)
+_LOCAL_OLLAMA_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa")
+_SINGLE_LABEL_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_HEX_LABEL_RE = re.compile(r"^0x[0-9a-f]+$")
 
 STYLE_SYSTEM_PROMPT = (
     "Respond in Telegram MarkdownV2. Avoid HTML. "
@@ -153,7 +179,7 @@ async def cmd_askreset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def cmd_ollamahost(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await guard(update, context):
+    if not await guard_sensitive(update, context):
         return
     if await _ollama_busy_reply(update, context):
         return
@@ -163,16 +189,13 @@ async def cmd_ollamahost(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             f"Usage: /ollamahost <http://host:port>\nCurrent host: {host}",
         )
         return
-    host = context.args[0].strip()
-    if "://" not in host:
-        await update.message.reply_text(
-            "Usage: /ollamahost <http://host:port>\n"
-            "Example: /ollamahost http://192.168.1.20:11434",
-        )
+    normalized, error = _validate_ollama_host(context.args[0])
+    if error or not normalized:
+        await update.message.reply_text(error or "⛔ Invalid Ollama host.")
         return
     if context.user_data is not None:
-        context.user_data["ollama_host"] = host
-    await update.message.reply_text(f"Ollama host set to: {host}")
+        context.user_data["ollama_host"] = normalized
+    await update.message.reply_text(f"Ollama host set to: {normalized}")
 
 
 async def cmd_ollamamodel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -414,6 +437,234 @@ def _resolve_ollama_target(user_data: dict[str, Any] | None) -> tuple[str, str]:
     host = data.get("ollama_host") or config.OLLAMA_HOST
     model = data.get("ollama_model") or config.OLLAMA_MODEL
     return str(host), str(model)
+
+
+def _parse_ip_address(
+    host: str,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def _is_loopback_host(
+    host: str, ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None
+) -> bool:
+    return host == "localhost" or (ip is not None and ip.is_loopback)
+
+
+def _host_matches(
+    hostname: str,
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None,
+    candidate_host: str,
+    candidate_ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None,
+) -> bool:
+    if ip is not None and candidate_ip is not None:
+        return ip == candidate_ip
+    return hostname == candidate_host
+
+
+def _is_local_hostname(hostname: str) -> bool:
+    if hostname == "localhost":
+        return True
+    if any(hostname.endswith(suffix) for suffix in _LOCAL_OLLAMA_SUFFIXES):
+        return True
+    return (
+        "." not in hostname
+        and bool(_SINGLE_LABEL_HOST_RE.fullmatch(hostname))
+        and not hostname.isdigit()
+        and not bool(_HEX_LABEL_RE.fullmatch(hostname))
+    )
+
+
+def _is_blocked_ollama_target(
+    hostname: str,
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None,
+    effective_port: int,
+) -> bool:
+    if effective_port in _BLOCKED_OLLAMA_PORTS:
+        return True
+    if hostname in _BLOCKED_OLLAMA_HOSTS:
+        return True
+
+    docker_host = os.environ.get("DOCKER_HOST", "").strip()
+    if docker_host:
+        docker_hostname = (urlsplit(docker_host).hostname or "").lower().rstrip(".")
+        docker_ip = _parse_ip_address(docker_hostname)
+        if docker_hostname and not _is_loopback_host(docker_hostname, docker_ip):
+            if _host_matches(hostname, ip, docker_hostname, docker_ip):
+                return True
+
+    qbt_host = (getattr(config.settings, "QBT_HOST", "") or "").strip().lower()
+    qbt_host = qbt_host.rstrip(".")
+    qbt_port = getattr(config.settings, "QBT_PORT", None)
+    if qbt_host:
+        qbt_ip = _parse_ip_address(qbt_host)
+        if _host_matches(hostname, ip, qbt_host, qbt_ip):
+            if not _is_loopback_host(hostname, ip) or effective_port == qbt_port:
+                return True
+
+    if ip is not None and (
+        ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved
+    ):
+        return True
+    return False
+
+
+def _matches_allowed_entry(
+    entry: str,
+    *,
+    scheme: str,
+    hostname: str,
+    effective_port: int,
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None,
+) -> bool:
+    candidate = entry.strip()
+    if not candidate:
+        return False
+
+    if "://" in candidate:
+        try:
+            parsed = urlsplit(candidate)
+            entry_scheme = parsed.scheme.lower()
+            entry_host = (parsed.hostname or "").lower().rstrip(".")
+            entry_port = parsed.port
+        except ValueError:
+            return False
+        if not entry_host or entry_scheme not in {"http", "https"}:
+            return False
+        if entry_scheme != scheme:
+            return False
+        expected_port = (
+            entry_port
+            if entry_port is not None
+            else (443 if entry_scheme == "https" else 80)
+        )
+        return (
+            _host_matches(hostname, ip, entry_host, _parse_ip_address(entry_host))
+            and effective_port == expected_port
+        )
+
+    if "/" in candidate:
+        try:
+            network = ipaddress.ip_network(candidate, strict=False)
+        except ValueError:
+            return False
+        return ip is not None and ip.version == network.version and ip in network
+
+    bare_ip = _parse_ip_address(candidate.strip("[]"))
+    if bare_ip is not None:
+        return ip is not None and ip == bare_ip
+
+    try:
+        parsed_hp = urlsplit(f"http://{candidate}")
+        entry_host = (parsed_hp.hostname or "").lower().rstrip(".")
+        entry_port = parsed_hp.port
+    except ValueError:
+        return False
+    if not entry_host:
+        return False
+    if not _host_matches(hostname, ip, entry_host, _parse_ip_address(entry_host)):
+        return False
+    return entry_port is None or effective_port == entry_port
+
+
+def _validate_ollama_host(raw: str) -> tuple[str | None, str | None]:
+    candidate = raw.strip()
+    parsed = urlsplit(candidate)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.hostname:
+        return None, _OLLAMA_HOST_USAGE
+    if parsed.username is not None or parsed.password is not None:
+        return None, "⛔ Embedded credentials are not allowed in Ollama host URLs."
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        return None, "⛔ Ollama host URL must not include a path, query, or fragment."
+
+    try:
+        port = parsed.port
+    except ValueError:
+        return None, "⛔ Invalid port in Ollama host URL."
+    if port is not None and not (1 <= port <= 65535):
+        return None, "⛔ Invalid port in Ollama host URL."
+
+    hostname = parsed.hostname.lower().rstrip(".")
+    if (
+        not hostname
+        or "%" in hostname
+        or any(ch.isspace() or ord(ch) < 32 for ch in hostname)
+    ):
+        return None, _OLLAMA_HOST_USAGE
+
+    effective_port = port if port is not None else (443 if scheme == "https" else 80)
+    ip = _parse_ip_address(hostname)
+    if _is_blocked_ollama_target(hostname, ip, effective_port):
+        return None, "⛔ Blocked internal or metadata Ollama target."
+
+    default_raw = str(getattr(config, "OLLAMA_HOST", "") or "").strip()
+    default_parsed = urlsplit(default_raw)
+    default_scheme = default_parsed.scheme.lower()
+    default_host = (default_parsed.hostname or "").lower().rstrip(".")
+    default_ip = _parse_ip_address(default_host) if default_host else None
+    try:
+        default_port = default_parsed.port
+    except ValueError:
+        default_port = None
+    default_effective_port = (
+        default_port
+        if default_port is not None
+        else (
+            443
+            if default_scheme == "https"
+            else 80
+            if default_scheme == "http"
+            else None
+        )
+    )
+
+    allowed_entries = [
+        entry
+        for entry in (getattr(config, "OLLAMA_ALLOWED_HOSTS", ()) or ())
+        if str(entry).strip()
+    ]
+    if allowed_entries:
+        matches_default = bool(
+            default_host
+            and default_scheme in {"http", "https"}
+            and scheme == default_scheme
+            and _host_matches(hostname, ip, default_host, default_ip)
+            and effective_port == default_effective_port
+        )
+        if not matches_default and not any(
+            _matches_allowed_entry(
+                str(entry),
+                scheme=scheme,
+                hostname=hostname,
+                effective_port=effective_port,
+                ip=ip,
+            )
+            for entry in allowed_entries
+        ):
+            return None, "⛔ Ollama host is not in OLLAMA_ALLOWED_HOSTS."
+    else:
+        matches_default_host = bool(
+            default_host and _host_matches(hostname, ip, default_host, default_ip)
+        )
+        is_allowed_ip = ip is not None and (ip.is_loopback or ip.is_private)
+        is_allowed_name = ip is None and _is_local_hostname(hostname)
+        if not (matches_default_host or is_allowed_ip or is_allowed_name):
+            return (
+                None,
+                "⛔ Host must be a local/private address or listed in "
+                "OLLAMA_ALLOWED_HOSTS.",
+            )
+
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    port_part = f":{port}" if port is not None else ""
+    return f"{scheme}://{host_part}{port_part}", None
 
 
 def _resolve_generation_target(

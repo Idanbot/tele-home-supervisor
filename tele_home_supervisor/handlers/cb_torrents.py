@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import math
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -72,6 +73,24 @@ def build_torrent_keyboard(torrents: list[dict], page: int = 0) -> InlineKeyboar
     return InlineKeyboardMarkup(buttons)
 
 
+def build_torrent_delete_confirm_keyboard(torrent_hash: str) -> InlineKeyboardMarkup:
+    """Build inline confirmation keyboard before deleting a torrent and its files."""
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    "✅ Delete (with files)",
+                    callback_data=f"tdelete_confirm:{torrent_hash}",
+                ),
+                InlineKeyboardButton(
+                    "❌ Cancel",
+                    callback_data=f"tdelete_cancel:{torrent_hash}",
+                ),
+            ]
+        ]
+    )
+
+
 # ---------------------------------------------------------------------------
 # Callback handlers
 # ---------------------------------------------------------------------------
@@ -102,11 +121,29 @@ async def handle_torrent_info(query, context, torrent_hash: str) -> None:
 
 
 async def handle_torrent_delete(query, context, torrent_hash: str) -> None:
-    if not await _validate_torrent_hash(context, torrent_hash):
+    torrent = await _find_torrent_by_hash(context, torrent_hash)
+    if torrent is None:
         await query.message.reply_text("❌ Unknown torrent.")
         return
+    name = str(torrent.get("name") or torrent_hash)
+    await query.message.reply_text(
+        f"⚠️ Confirm deletion of <b>{html.escape(name)}</b>?\n"
+        "This will permanently delete the torrent and its downloaded files.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=build_torrent_delete_confirm_keyboard(torrent_hash),
+    )
+
+
+async def handle_torrent_delete_confirm(query, context, torrent_hash: str) -> None:
+    if not await _validate_torrent_hash(context, torrent_hash):
+        await safe_edit_message_text(query, "❌ Unknown torrent.")
+        return
     result = await services.torrent_delete_by_hash(torrent_hash, delete_files=True)
-    await query.message.reply_text(result, parse_mode=ParseMode.HTML)
+    await safe_edit_message_text(query, result, parse_mode=ParseMode.HTML)
+
+
+async def handle_torrent_delete_cancel(query, context, torrent_hash: str) -> None:
+    await safe_edit_message_text(query, "❎ Torrent deletion cancelled.")
 
 
 async def handle_torrent_refresh(query, context, page: int) -> None:
@@ -134,12 +171,18 @@ async def _update_torrent_message(query, context, page: int, refresh: bool) -> N
     )
 
 
-async def _validate_torrent_hash(context, torrent_hash: str) -> bool:
+async def _find_torrent_by_hash(context, torrent_hash: str) -> dict | None:
+    if not torrent_hash:
+        return None
     state: BotState = get_state(context.application)
     await state.maybe_refresh("torrents")
     torrents = await services.get_torrent_list()
-    return any(
-        (t.get("hash") or "").startswith(torrent_hash)
-        for t in torrents
-        if t.get("hash")
-    )
+    for torrent in torrents:
+        full_hash = torrent.get("hash")
+        if full_hash and full_hash.startswith(torrent_hash):
+            return torrent
+    return None
+
+
+async def _validate_torrent_hash(context, torrent_hash: str) -> bool:
+    return await _find_torrent_by_hash(context, torrent_hash) is not None

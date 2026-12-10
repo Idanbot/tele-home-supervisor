@@ -278,6 +278,7 @@ def test_reexports_accessible() -> None:
     """Ensure external modules can still import from callbacks directly."""
     assert hasattr(callbacks, "build_docker_keyboard")
     assert hasattr(callbacks, "build_torrent_keyboard")
+    assert hasattr(callbacks, "build_torrent_delete_confirm_keyboard")
     assert hasattr(callbacks, "build_tmdb_keyboard")
     assert hasattr(callbacks, "build_protondb_keyboard")
     assert hasattr(callbacks, "build_free_games_keyboard")
@@ -289,3 +290,75 @@ def test_reexports_accessible() -> None:
     assert hasattr(callbacks, "LOG_PAGE_SIZE")
     assert hasattr(callbacks, "_render_logs_page")
     assert hasattr(callbacks, "_parse_log_page_payload")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("callback_data", "target_module", "target_func"),
+    [
+        ("dlogs:page:web:0", "cb_docker", "handle_dlogs_page"),
+        ("dlogs:refresh:web:0", "cb_docker", "handle_dlogs_page"),
+        ("dlogs:list:0", "cb_docker", "handle_dlogs_list"),
+        ("dlogs:back", "cb_docker", "handle_dlogs_list"),
+        ("dlogs:web", "cb_docker", "handle_dlogs_callback"),
+        ("dhealth:web", "cb_docker", "handle_dhealth_callback"),
+        ("dstats:web", "cb_docker", "handle_dstats_callback"),
+        ("docker:refresh", "cb_docker", "handle_docker_refresh"),
+        ("docker:refresh:1", "cb_docker", "handle_docker_refresh"),
+        ("docker:page:1", "cb_docker", "handle_docker_page"),
+        ("tinfo:abc", "cb_torrents", "handle_torrent_info"),
+        ("tdelete:abc", "cb_torrents", "handle_torrent_delete"),
+        ("tdelete_confirm:abc", "cb_torrents", "handle_torrent_delete_confirm"),
+        ("tdelete_cancel:abc", "cb_torrents", "handle_torrent_delete_cancel"),
+        ("torrent:refresh", "cb_torrents", "handle_torrent_refresh"),
+        ("torrent:refresh:1", "cb_torrents", "handle_torrent_refresh"),
+        ("torrent:page:1", "cb_torrents", "handle_torrent_page"),
+        ("pbselect:k1", "cb_media", "handle_piratebay_select"),
+        ("pbmagnet:k1", "cb_media", "handle_piratebay_magnet"),
+        ("pbadd:k1", "cb_media", "handle_piratebay_add"),
+    ],
+)
+async def test_sensitive_callbacks_require_guard_sensitive(
+    monkeypatch, callback_data: str, target_module: str, target_func: str
+) -> None:
+    monkeypatch.setattr(callbacks, "allowed", lambda *_: True)
+    sensitive_mock = AsyncMock(return_value=False)
+    monkeypatch.setattr(callbacks, "guard_sensitive", sensitive_mock)
+    handler_mock = AsyncMock()
+    monkeypatch.setattr(getattr(callbacks, target_module), target_func, handler_mock)
+
+    update = _DummyUpdate(callback_data)
+    ctx = _DummyContext()
+    await callbacks.handle_callback_query(update, ctx)
+
+    sensitive_mock.assert_awaited_once()
+    handler_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dispatch_tdelete_confirm_and_cancel(monkeypatch) -> None:
+    monkeypatch.setattr(callbacks, "allowed", lambda *_: True)
+    monkeypatch.setattr(callbacks, "guard_sensitive", AsyncMock(return_value=True))
+    prompt_mock = AsyncMock()
+    confirm_mock = AsyncMock()
+    cancel_mock = AsyncMock()
+    monkeypatch.setattr(callbacks.cb_torrents, "handle_torrent_delete", prompt_mock)
+    monkeypatch.setattr(
+        callbacks.cb_torrents, "handle_torrent_delete_confirm", confirm_mock
+    )
+    monkeypatch.setattr(
+        callbacks.cb_torrents, "handle_torrent_delete_cancel", cancel_mock
+    )
+
+    ctx = _DummyContext()
+    prompt_update = _DummyUpdate("tdelete:hash123")
+    await callbacks.handle_callback_query(prompt_update, ctx)
+    prompt_mock.assert_awaited_once_with(prompt_update.callback_query, ctx, "hash123")
+
+    confirm_update = _DummyUpdate("tdelete_confirm:hash123")
+    await callbacks.handle_callback_query(confirm_update, ctx)
+    confirm_mock.assert_awaited_once_with(confirm_update.callback_query, ctx, "hash123")
+
+    cancel_update = _DummyUpdate("tdelete_cancel:hash123")
+    await callbacks.handle_callback_query(cancel_update, ctx)
+    cancel_mock.assert_awaited_once_with(cancel_update.callback_query, ctx, "hash123")

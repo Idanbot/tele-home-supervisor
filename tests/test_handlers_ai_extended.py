@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from conftest import DummyContext, DummyUpdate
 
+from tele_home_supervisor import config
 from tele_home_supervisor.handlers import ai
 
 
@@ -21,6 +22,7 @@ async def allow_guard(update, context):
 @pytest.mark.asyncio
 async def test_ollama_setting_commands(monkeypatch):
     monkeypatch.setattr(ai, "guard", allow_guard)
+    monkeypatch.setattr(ai, "guard_sensitive", allow_guard)
     update = DummyUpdate(chat_id=1, user_id=1)
     context = AiContext()
 
@@ -159,3 +161,82 @@ def test_ai_helpers_parse_flags_and_format_status():
     )
     assert target.base_url == "http://h"
     assert target.model == "m"
+
+
+@pytest.mark.asyncio
+async def test_ollamahost_requires_guard_sensitive(monkeypatch):
+    async def deny_sensitive(update, context):
+        return False
+
+    monkeypatch.setattr(ai, "guard_sensitive", deny_sensitive)
+    update = DummyUpdate(chat_id=1, user_id=1)
+    context = AiContext(args=["http://192.168.1.20:11434"])
+
+    await ai.cmd_ollamahost(update, context)
+
+    assert "ollama_host" not in context.user_data
+    assert update.message.replies == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_host",
+    [
+        "file:///etc/passwd",
+        "gopher://127.0.0.1:2375",
+        "http://user:pass@ollama:11434",
+        "http://ollama:11434/api/tags",
+        "http://docker-proxy:2375",
+        "http://rpi-telebot-docker-proxy:11434",
+        "http://qbittorrent:8080",
+        "http://169.254.169.254",
+        "http://[::ffff:169.254.169.254]",
+        "http://2852039166",
+        "http://0.0.0.0:11434",
+        "https://evil.example.com",
+    ],
+)
+async def test_ollamahost_blocks_ssrf_and_invalid_urls(monkeypatch, raw_host):
+    monkeypatch.setattr(ai, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(config, "OLLAMA_ALLOWED_HOSTS", [])
+    update = DummyUpdate(chat_id=1, user_id=1)
+    context = AiContext(args=[raw_host])
+
+    await ai.cmd_ollamahost(update, context)
+
+    assert "ollama_host" not in context.user_data
+    assert "host set" not in "\n".join(update.message.replies).lower()
+
+
+@pytest.mark.asyncio
+async def test_ollamahost_accepts_local_and_allowlisted_hosts(monkeypatch):
+    monkeypatch.setattr(ai, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(config, "OLLAMA_ALLOWED_HOSTS", [])
+    update = DummyUpdate(chat_id=1, user_id=1)
+    context = AiContext(args=["http://192.168.1.20:11434/"])
+
+    await ai.cmd_ollamahost(update, context)
+    assert context.user_data["ollama_host"] == "http://192.168.1.20:11434"
+
+    for valid in ("http://127.0.0.1:11434", "http://ollama.lan:11434"):
+        context.args = [valid]
+        await ai.cmd_ollamahost(update, context)
+        assert context.user_data["ollama_host"] == valid
+
+    monkeypatch.setattr(
+        config,
+        "OLLAMA_ALLOWED_HOSTS",
+        ["https://gpu.example.com:11434"],
+    )
+    context.args = ["http://192.168.1.20:11434"]
+    await ai.cmd_ollamahost(update, context)
+    assert "not in OLLAMA_ALLOWED_HOSTS" in update.message.replies[-1]
+    assert context.user_data["ollama_host"] == "http://ollama.lan:11434"
+
+    context.args = ["https://gpu.example.com:11434"]
+    await ai.cmd_ollamahost(update, context)
+    assert context.user_data["ollama_host"] == "https://gpu.example.com:11434"
+
+    context.args = ["http://localhost:11434"]
+    await ai.cmd_ollamahost(update, context)
+    assert context.user_data["ollama_host"] == "http://localhost:11434"

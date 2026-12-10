@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 import time
 
 import pyotp
@@ -117,17 +118,9 @@ async def cmd_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user_id = update.effective_user.id
     cooldown_until = state.auth_cooldown_until(user_id)
     if cooldown_until is not None:
-        remaining = max(0, int(cooldown_until - time.time()))
-        minutes, seconds = divmod(remaining, 60)
-        hours, minutes = divmod(minutes, 60)
-        if hours:
-            cooldown_text = f"{hours}h {minutes}m"
-        elif minutes:
-            cooldown_text = f"{minutes}m {seconds}s"
-        else:
-            cooldown_text = f"{seconds}s"
         await update.message.reply_text(
-            f"⏳ Too many failed auth attempts. Try again in {cooldown_text}."
+            "⏳ Too many failed auth attempts. "
+            f"Try again in {_format_cooldown_remaining(cooldown_until)}."
         )
         return
     provided = "".join(context.args).strip().replace("-", "")
@@ -137,7 +130,8 @@ async def cmd_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         if cooldown_until is not None:
             await update.message.reply_text(
-                "⏳ Too many failed auth attempts. Try again in 1h 0m."
+                "⏳ Too many failed auth attempts. "
+                f"Try again in {_format_cooldown_remaining(cooldown_until)}."
             )
         else:
             await update.message.reply_text("❌ Invalid auth code.")
@@ -155,7 +149,8 @@ async def cmd_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         if cooldown_until is not None:
             await update.message.reply_text(
-                "⏳ Too many failed auth attempts. Try again in 1h 0m."
+                "⏳ Too many failed auth attempts. "
+                f"Try again in {_format_cooldown_remaining(cooldown_until)}."
             )
         else:
             await update.message.reply_text("❌ Invalid auth code.")
@@ -360,6 +355,20 @@ async def cmd_banlist(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         lines.append(f"• <code>{uid}</code> <i>({html.escape(source_text)})</i>")
 
     await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+def _format_cooldown_remaining(
+    cooldown_until: float, *, now: float | None = None
+) -> str:
+    current = now if now is not None else time.time()
+    remaining = max(0, math.ceil(cooldown_until - current))
+    minutes, seconds = divmod(remaining, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m {seconds}s"
+    return f"{seconds}s"
 
 
 async def _handle_failed_auth(

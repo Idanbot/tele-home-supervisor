@@ -16,6 +16,7 @@ def test_settings_defaults():
         assert settings.QBT_HOST == "qbittorrent"
         assert settings.QBT_PORT == 8080
         assert settings.QBT_TIMEOUT_S == 8.0
+        assert settings.OLLAMA_ALLOWED_HOSTS == []
         assert settings.WOL_TARGET_IP == ""
         assert settings.WOL_TARGET_MAC == ""
         assert settings.WOL_PORT == 9
@@ -61,6 +62,7 @@ def test_settings_custom():
         "SHOW_WAN": "true",
         "QBT_PORT": "9090",
         "QBT_TIMEOUT_S": "12.5",
+        "OLLAMA_ALLOWED_HOSTS": "http://192.168.1.20:11434, ollama.lan",
         "MANAGED_HOSTS_JSON": json.dumps(managed_hosts),
         "DEFAULT_MANAGED_HOST": "gaming-pc",
         "WOL_VERIFY_TIMEOUT_S": "90",
@@ -82,6 +84,10 @@ def test_settings_custom():
         assert settings.SHOW_WAN is True
         assert settings.QBT_PORT == 9090
         assert settings.QBT_TIMEOUT_S == 12.5
+        assert settings.OLLAMA_ALLOWED_HOSTS == [
+            "http://192.168.1.20:11434",
+            "ollama.lan",
+        ]
         assert settings.DEFAULT_MANAGED_HOST == "gaming-pc"
         assert len(settings.MANAGED_HOSTS) == 1
         host = settings.MANAGED_HOSTS[0]

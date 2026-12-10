@@ -215,6 +215,7 @@ def get_settings() -> Settings:
 
     # Ollama
     ollama_host = os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
+    ollama_allowed_hosts = _split_csv(os.environ.get("OLLAMA_ALLOWED_HOSTS", ""))
     ollama_model = os.environ.get("OLLAMA_MODEL") or "llama2"
     bot_auth_totp_secret = os.environ.get("BOT_AUTH_TOTP_SECRET") or None
     try:
@@ -315,6 +316,7 @@ def get_settings() -> Settings:
         QBT_TIMEOUT_S=qbt_timeout,
         QBT_BAN_DURATION_S=qbt_ban_duration,
         OLLAMA_HOST=ollama_host,
+        OLLAMA_ALLOWED_HOSTS=ollama_allowed_hosts,
         OLLAMA_MODEL=ollama_model,
         BOT_AUTH_TOTP_SECRET=bot_auth_totp_secret,
         BOT_AUTH_TTL_HOURS=bot_auth_ttl_hours,
@@ -433,6 +435,7 @@ RATE_LIMIT_S = settings.RATE_LIMIT_S
 SHOW_WAN = settings.SHOW_WAN
 WATCH_PATHS = settings.WATCH_PATHS
 OLLAMA_HOST = settings.OLLAMA_HOST
+OLLAMA_ALLOWED_HOSTS = settings.OLLAMA_ALLOWED_HOSTS
 OLLAMA_MODEL = settings.OLLAMA_MODEL
 QBT_TIMEOUT_S = settings.QBT_TIMEOUT_S
 BOT_AUTH_TOTP_SECRET = settings.BOT_AUTH_TOTP_SECRET

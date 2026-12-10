@@ -772,7 +772,11 @@ def _deserialize_auth_grants(state: BotState, grants: list) -> None:
 def _serialize_auth_failures(state: BotState) -> list[dict]:
     now = time.time()
     items: list[dict] = []
-    user_ids = set(state.auth_failures) | set(state.auth_cooldowns)
+    user_ids = (
+        set(state.auth_failures)
+        | set(state.auth_backoff_level)
+        | set(state.auth_cooldowns)
+    )
     for uid in sorted(user_ids):
         attempts = int(state.auth_failures.get(uid, 0))
         backoff_level = int(state.auth_backoff_level.get(uid, 0))

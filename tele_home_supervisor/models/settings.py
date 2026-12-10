@@ -25,6 +25,7 @@ class Settings:
     QBT_TIMEOUT_S: float
     QBT_BAN_DURATION_S: float
     OLLAMA_HOST: str
+    OLLAMA_ALLOWED_HOSTS: list[str]
     OLLAMA_MODEL: str
     BOT_AUTH_TOTP_SECRET: str | None
     BOT_AUTH_TTL_HOURS: float

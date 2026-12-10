@@ -5,6 +5,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from tele_home_supervisor.models import persistence
 from tele_home_supervisor.models.audit import AuditEntry
 from tele_home_supervisor.models.bot_state import BotState
 
@@ -58,6 +59,32 @@ class TestBotStateAuth:
         attempts, cooldown_until = state.record_failed_auth(123, now=now)
         assert attempts == 5
         assert cooldown_until is not None
+
+    def test_auth_backoff_level_persists_after_cooldown_expiry(self, tmp_path) -> None:
+        db_path = tmp_path / "state.sqlite3"
+        state = BotState()
+        now = time.time()
+        for _ in range(5):
+            _, cooldown_until = state.record_failed_auth(
+                123, now=now, max_failures=5, base_cooldown_s=3600.0
+            )
+        assert cooldown_until == now + 3600.0
+        # Expire cooldown so only auth_backoff_level[123] == 1 remains.
+        assert state.auth_cooldown_until(123, now=now + 4000.0) is None
+        assert state.auth_failures.get(123, 0) == 0
+        assert state.auth_cooldowns.get(123) is None
+        assert state.auth_backoff_level[123] == 1
+
+        persistence.save(state, db_path)
+        reloaded = BotState()
+        persistence.load(reloaded, db_path)
+        assert reloaded.auth_backoff_level[123] == 1
+
+        for _ in range(5):
+            _, second_cooldown = reloaded.record_failed_auth(
+                123, now=now + 4001.0, max_failures=5, base_cooldown_s=3600.0
+            )
+        assert second_cooldown == (now + 4001.0) + 7200.0
 
     def test_block_and_unblock_user(self) -> None:
         state = BotState()

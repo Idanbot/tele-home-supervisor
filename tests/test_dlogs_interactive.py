@@ -136,6 +136,11 @@ async def test_dlogs_list_callback(monkeypatch) -> None:
 
     monkeypatch.setattr(callbacks, "allowed", allow_guard)
 
+    async def allow_sensitive(update, context) -> bool:
+        return True
+
+    monkeypatch.setattr(callbacks, "guard_sensitive", allow_sensitive)
+
     update = DummyUpdate()
     update.callback_query.data = "dlogs:list:0"
     context = DummyContext(args=[])
