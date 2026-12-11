@@ -84,11 +84,15 @@ services:
         max-size: "25m"
         max-file: "3"
 
+    labels:
+      - "com.centurylinklabs.watchtower.scope=telebot"
+
     restart: unless-stopped
 
   docker-proxy:
     image: tecnativa/docker-socket-proxy
     container_name: rpi-telebot-docker-proxy
+    restart: unless-stopped
     privileged: false
     security_opt:
       - no-new-privileges:true
@@ -126,11 +130,15 @@ services:
 
     environment:
       - TZ=Asia/Jerusalem
+      - WATCHTOWER_SCOPE=telebot
       - WATCHTOWER_CLEANUP=true
       - WATCHTOWER_POLL_INTERVAL=300
       - WATCHTOWER_INCLUDE_STOPPED=true
       - WATCHTOWER_UPDATE_ON_START=true
       - DOCKER_API_VERSION=1.44
+
+    labels:
+      - "com.centurylinklabs.watchtower.scope=telebot"
 
     command:
       - rpi-telebot
