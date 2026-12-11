@@ -9,7 +9,7 @@ from datetime import datetime
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 
-from .. import config, network_inventory
+from .. import background, config, network_inventory
 from . import network
 from .common import get_state, guard_sensitive, set_audit_target
 
@@ -173,4 +173,4 @@ async def handle_pc_callback(update, context):
             state.tasks.pop(key, None)
 
     task = context.application.create_task(operate())
-    state.tasks[key] = task
+    background.track_task(state, key, task)

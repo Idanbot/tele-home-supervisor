@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import html
+import itertools
 import logging
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -26,6 +27,7 @@ from .torrent import fmt_bytes_compact_decimal, get_manager, reset_manager
 
 logger = logging.getLogger(__name__)
 
+_TASK_HEARTBEAT = "heartbeat"
 _TASK_TORRENT_COMPLETION = "torrent_completion"
 _TASK_GAMEOFFERS = "gameoffers_scheduler"
 _TASK_INTEL_BRIEFING = "intel_briefing_scheduler"
@@ -35,6 +37,7 @@ _TASK_REMINDERS = "reminders_scheduler"
 _TASK_NETWORK_INVENTORY = "network_inventory_scheduler"
 _TASK_RELEASE_WATCHES = "release_watch_scheduler"
 
+_HEARTBEAT_INTERVAL_S = 30.0
 _POLL_INTERVAL_S = 30.0
 _ALERT_POLL_INTERVAL_S = 60.0
 _MEDIA_CLEANUP_INTERVAL_S = 900.0  # check every 15 minutes
@@ -42,116 +45,199 @@ _ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 _HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "bot_heartbeat"
 
 # ---------------------------------------------------------------------------
-# Graceful shutdown coordination
+# Graceful shutdown coordination & task tracking
 # ---------------------------------------------------------------------------
 
-_shutdown_requested = False
+_shutdown_event: asyncio.Event | None = None
+_shutdown_event_loop: asyncio.AbstractEventLoop | None = None
+_dynamic_task_counter = itertools.count(1)
+
+
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+def _get_shutdown_event() -> asyncio.Event:
+    """Return a shutdown Event valid for the active running loop, if any."""
+    global _shutdown_event, _shutdown_event_loop
+    loop = _running_loop()
+    if _shutdown_event is None or (
+        _shutdown_event_loop is not None
+        and (
+            _shutdown_event_loop.is_closed()
+            or (loop is not None and _shutdown_event_loop is not loop)
+        )
+    ):
+        _shutdown_event = asyncio.Event()
+        _shutdown_event_loop = loop
+    elif loop is not None and _shutdown_event_loop is None:
+        _shutdown_event_loop = loop
+    return _shutdown_event
+
+
+def is_shutdown_requested() -> bool:
+    """Return whether background task shutdown has been requested."""
+    return _get_shutdown_event().is_set()
+
+
+def reset_shutdown() -> None:
+    """Reset the shutdown signal for a fresh background lifecycle."""
+    global _shutdown_event, _shutdown_event_loop
+    loop = _running_loop()
+    if _shutdown_event is None or (
+        _shutdown_event_loop is not None
+        and (
+            _shutdown_event_loop.is_closed()
+            or (loop is not None and _shutdown_event_loop is not loop)
+        )
+    ):
+        _shutdown_event = asyncio.Event()
+        _shutdown_event_loop = loop
+    else:
+        # Clear in place when on the same loop so active waiters stay attached.
+        _shutdown_event.clear()
+        if loop is not None and _shutdown_event_loop is None:
+            _shutdown_event_loop = loop
 
 
 async def _interruptible_sleep(seconds: float) -> bool:
-    """Sleep for up to *seconds*, waking early on shutdown.
+    """Sleep for up to *seconds*, waking immediately on shutdown.
 
-    Checks the shutdown flag every second.  Returns ``True`` if shutdown
-    was requested (callers should break out of their loop), ``False`` on
-    a normal timeout.
+    Returns ``True`` if shutdown was requested (callers should break out of
+    their loop), ``False`` on a normal timeout.
     """
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if _shutdown_requested:
-            return True
-        await asyncio.sleep(min(1.0, end - time.monotonic()))
-    return _shutdown_requested
+    event = _get_shutdown_event()
+    if event.is_set():
+        return True
+    if seconds <= 0:
+        await asyncio.sleep(0)
+        return event.is_set()
+    try:
+        await asyncio.wait_for(event.wait(), timeout=seconds)
+        return True
+    except TimeoutError:
+        return event.is_set()
 
 
 def request_shutdown() -> None:
-    """Signal all background loops to exit at their next sleep point."""
-    global _shutdown_requested
-    _shutdown_requested = True
+    """Signal all background loops to exit immediately."""
+    _get_shutdown_event().set()
+
+
+def track_task(
+    state: BotState,
+    name: str,
+    task: Any,
+    *,
+    unique: bool = False,
+    on_done: Callable[[Any], None] | None = None,
+) -> str:
+    """Register a task in ``state.tasks`` so shutdown cancels and awaits it."""
+    key = f"{name}:{next(_dynamic_task_counter)}" if unique else name
+    state.tasks[key] = task
+
+    add_done_callback = getattr(task, "add_done_callback", None)
+    if callable(add_done_callback):
+
+        def _cleanup(done_task: Any) -> None:
+            if state.tasks.get(key) is done_task:
+                state.tasks.pop(key, None)
+            if on_done is not None:
+                on_done(done_task)
+
+        add_done_callback(_cleanup)
+
+    return key
+
+
+def track_app_task(
+    app: Any,
+    name: str,
+    task: Any,
+    *,
+    unique: bool = False,
+    on_done: Callable[[Any], None] | None = None,
+) -> str | None:
+    """Register a task on ``app``'s ``BotState.tasks`` when available."""
+    bot_data = getattr(app, "bot_data", None)
+    if isinstance(bot_data, dict):
+        state = bot_data.setdefault(BOT_STATE_KEY, BotState())
+        if isinstance(state, BotState):
+            return track_task(state, name, task, unique=unique, on_done=on_done)
+
+    add_done_callback = getattr(task, "add_done_callback", None)
+    if on_done is not None and callable(add_done_callback):
+        add_done_callback(on_done)
+    return None
 
 
 async def cancel_tasks(state: BotState) -> None:
-    """Cancel running background tasks and wait for them to finish."""
+    """Cancel all tracked background tasks and wait for them to finish."""
     request_shutdown()
-    task_names = [
-        _TASK_TORRENT_COMPLETION,
-        _TASK_GAMEOFFERS,
-        _TASK_INTEL_BRIEFING,
-        _TASK_ALERTS,
-        _TASK_MEDIA_CLEANUP,
-        _TASK_REMINDERS,
-        _TASK_NETWORK_INVENTORY,
-        _TASK_RELEASE_WATCHES,
-    ]
-    for name in task_names:
-        task = state.tasks.get(name)
-        if isinstance(task, asyncio.Task) and not task.done():
+    tasks_map = getattr(state, "tasks", None)
+    if not isinstance(tasks_map, dict):
+        return
+
+    current = asyncio.current_task()
+    tracked = list(tasks_map.items())
+    to_cancel: list[tuple[str, asyncio.Future[Any]]] = []
+
+    for name, task in tracked:
+        if isinstance(task, asyncio.Future) and task is not current and not task.done():
             task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                logger.warning("Background task %s cancelled", name)
-            except Exception:
-                logger.warning(
-                    "Background task %s raised during cancel", name, exc_info=True
-                )
-            logger.info("Background task %s stopped", name)
-    state.tasks.clear()
+            to_cancel.append((name, task))
+
+    for name, task in to_cancel:
+        try:
+            await task
+        except asyncio.CancelledError:
+            logger.warning("Background task %s cancelled", name)
+        except Exception:
+            logger.warning(
+                "Background task %s raised during cancel", name, exc_info=True
+            )
+        logger.info("Background task %s stopped", name)
+
+    if to_cancel:
+        # Flush done callbacks queued for tasks that completed while awaiting earlier tasks.
+        await asyncio.sleep(0)
+
+    tasks_map.clear()
+
+
+def _start_loop(
+    state: BotState,
+    name: str,
+    coro_factory: Callable[[], Coroutine[Any, Any, None]],
+) -> None:
+    task = state.tasks.get(name)
+    if not isinstance(task, asyncio.Task) or task.done():
+        track_task(state, name, asyncio.create_task(coro_factory(), name=name))
 
 
 def ensure_started(app: Application) -> None:
+    """Reset shutdown coordination and start any inactive background loops."""
+    reset_shutdown()
     state: BotState = app.bot_data.setdefault(BOT_STATE_KEY, BotState())
 
     # Load persisted state
     state.load_state()
 
-    # Start torrent completion loop
-    task = state.tasks.get(_TASK_TORRENT_COMPLETION)
-    if not isinstance(task, asyncio.Task) or task.done():
-        state.tasks[_TASK_TORRENT_COMPLETION] = asyncio.create_task(
-            _torrent_completion_loop(app)
+    _start_loop(state, _TASK_HEARTBEAT, lambda: _heartbeat_loop(app))
+    _start_loop(state, _TASK_TORRENT_COMPLETION, lambda: _torrent_completion_loop(app))
+    _start_loop(state, _TASK_GAMEOFFERS, lambda: _game_offers_scheduler(app))
+    _start_loop(state, _TASK_INTEL_BRIEFING, lambda: _intel_briefing_scheduler(app))
+    _start_loop(state, _TASK_ALERTS, lambda: _alerts_loop(app))
+    _start_loop(state, _TASK_MEDIA_CLEANUP, lambda: _media_cleanup_loop(app))
+    _start_loop(state, _TASK_REMINDERS, lambda: _reminders_loop(app))
+    if settings.NETWORK_INVENTORY_TARGETS:
+        _start_loop(
+            state, _TASK_NETWORK_INVENTORY, lambda: _network_inventory_loop(app)
         )
-
-    # Start Game Offers scheduler (replaces Epic Games)
-    task = state.tasks.get(_TASK_GAMEOFFERS)
-    if not isinstance(task, asyncio.Task) or task.done():
-        state.tasks[_TASK_GAMEOFFERS] = asyncio.create_task(_game_offers_scheduler(app))
-
-    # Start Intel Briefing scheduler (8 AM)
-    task = state.tasks.get(_TASK_INTEL_BRIEFING)
-    if not isinstance(task, asyncio.Task) or task.done():
-        state.tasks[_TASK_INTEL_BRIEFING] = asyncio.create_task(
-            _intel_briefing_scheduler(app)
-        )
-
-    # Start alerts loop
-    task = state.tasks.get(_TASK_ALERTS)
-    if not isinstance(task, asyncio.Task) or task.done():
-        state.tasks[_TASK_ALERTS] = asyncio.create_task(_alerts_loop(app))
-
-    # Start media cleanup loop
-    task = state.tasks.get(_TASK_MEDIA_CLEANUP)
-    if not isinstance(task, asyncio.Task) or task.done():
-        state.tasks[_TASK_MEDIA_CLEANUP] = asyncio.create_task(_media_cleanup_loop(app))
-
-    # Start reminders loop
-    task = state.tasks.get(_TASK_REMINDERS)
-    if not isinstance(task, asyncio.Task) or task.done():
-        state.tasks[_TASK_REMINDERS] = asyncio.create_task(_reminders_loop(app))
-
-    # Start network inventory loop when targets are configured
-    task = state.tasks.get(_TASK_NETWORK_INVENTORY)
-    if settings.NETWORK_INVENTORY_TARGETS and (
-        not isinstance(task, asyncio.Task) or task.done()
-    ):
-        state.tasks[_TASK_NETWORK_INVENTORY] = asyncio.create_task(
-            _network_inventory_loop(app)
-        )
-
-    task = state.tasks.get(_TASK_RELEASE_WATCHES)
-    if not isinstance(task, asyncio.Task) or task.done():
-        state.tasks[_TASK_RELEASE_WATCHES] = asyncio.create_task(
-            _release_watch_scheduler(app)
-        )
+    _start_loop(state, _TASK_RELEASE_WATCHES, lambda: _release_watch_scheduler(app))
 
 
 def _get_state(app: Application) -> BotState:
@@ -240,12 +326,43 @@ def _format_completion_message(t: TorrentSnapshot) -> str:
     return f"✅ Torrent completed: <b>{name}</b>{size_part}"
 
 
+def _write_heartbeat(state: BotState) -> None:
+    """Update runtime heartbeat timestamp and atomically write Docker HEALTHCHECK file."""
+    state.update_heartbeat()
+    tmp_file = _HEARTBEAT_FILE.with_name(f".{_HEARTBEAT_FILE.name}.tmp")
+    try:
+        tmp_file.write_text(str(state.last_heartbeat), encoding="utf-8")
+        tmp_file.replace(_HEARTBEAT_FILE)
+    except Exception:
+        logger.debug("Failed to write heartbeat file", exc_info=True)
+
+
+async def _heartbeat_loop(app: Application) -> None:
+    """Periodically write container healthcheck heartbeat independent of qBittorrent."""
+    logger.info("Starting heartbeat loop (interval=%ss)", _HEARTBEAT_INTERVAL_S)
+    while not is_shutdown_requested():
+        try:
+            start = time.monotonic()
+            state = _get_state(app)
+            _write_heartbeat(state)
+            elapsed = time.monotonic() - start
+            if await _interruptible_sleep(max(0.0, _HEARTBEAT_INTERVAL_S - elapsed)):
+                break
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Heartbeat loop error")
+            if await _interruptible_sleep(_HEARTBEAT_INTERVAL_S):
+                break
+    logger.info("Heartbeat loop stopped")
+
+
 async def _torrent_completion_loop(app: Application) -> None:
     initialized = False
     seen_complete: dict[str, bool] = {}
 
     logger.info("Starting torrent completion loop (interval=%ss)", _POLL_INTERVAL_S)
-    while not _shutdown_requested:
+    while not is_shutdown_requested():
         try:
             start = time.monotonic()
             snapshot = await asyncio.to_thread(_snapshot_torrents)
@@ -270,12 +387,6 @@ async def _torrent_completion_loop(app: Application) -> None:
             seen_complete = current_complete
 
             state = _get_state(app)
-            state.update_heartbeat()
-            # Write a heartbeat file for Docker HEALTHCHECK
-            try:
-                _HEARTBEAT_FILE.write_text(str(time.time()), encoding="utf-8")
-            except Exception:
-                logger.debug("Failed to write heartbeat file")
 
             if new_completions and state.torrent_completion_subscribers:
                 subs = list(state.torrent_completion_subscribers)
@@ -306,7 +417,7 @@ async def _torrent_completion_loop(app: Application) -> None:
 
 async def _alerts_loop(app: Application) -> None:
     logger.info("Starting alerts loop (interval=%ss)", _ALERT_POLL_INTERVAL_S)
-    while not _shutdown_requested:
+    while not is_shutdown_requested():
         try:
             start = time.monotonic()
             state = _get_state(app)
@@ -370,7 +481,7 @@ async def _game_offers_scheduler(app: Application) -> None:
     """Schedule combined Game Offers notification at 8 PM Israel time daily."""
     logger.info("Starting Game Offers scheduler (8 PM Israel time)")
 
-    while not _shutdown_requested:
+    while not is_shutdown_requested():
         try:
             wait_seconds = _seconds_until_time(20, 0)
             logger.info(
@@ -385,12 +496,14 @@ async def _game_offers_scheduler(app: Application) -> None:
             # Allow 22 hour gap
             if (now - state.last_game_offers_run) < (22 * 3600):
                 logger.info("Game Offers: already ran recently, skipping")
-                await _interruptible_sleep(300)
+                if await _interruptible_sleep(300):
+                    break
                 continue
 
             if not settings.ALLOWED_CHAT_IDS:
                 logger.warning("No allowed chat IDs configured")
-                await _interruptible_sleep(3600)
+                if await _interruptible_sleep(3600):
+                    break
                 continue
 
             (
@@ -437,13 +550,15 @@ async def _game_offers_scheduler(app: Application) -> None:
 
             state.last_game_offers_run = now
             state.save()
-            await _interruptible_sleep(120)
+            if await _interruptible_sleep(120):
+                break
 
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Game Offers scheduler error")
-            await _interruptible_sleep(3600)
+            if await _interruptible_sleep(3600):
+                break
     logger.info("Game Offers scheduler stopped")
 
 
@@ -451,13 +566,14 @@ async def _intel_briefing_scheduler(app: Application) -> None:
     """Schedule Intel Briefing based on per-chat configured fire time (Israel time)."""
     logger.info("Starting Intel Briefing scheduler")
 
-    while not _shutdown_requested:
+    while not is_shutdown_requested():
         try:
             state = _get_state(app)
             allowed_chats = settings.ALLOWED_CHAT_IDS
             if not allowed_chats:
                 logger.warning("No allowed chat IDs configured for Intel Briefing")
-                await _interruptible_sleep(3600)
+                if await _interruptible_sleep(3600):
+                    break
                 continue
 
             # Calculate wait times per chat
@@ -531,7 +647,8 @@ async def _intel_briefing_scheduler(app: Application) -> None:
             raise
         except Exception:
             logger.exception("Intel Briefing scheduler error")
-            await _interruptible_sleep(3600)
+            if await _interruptible_sleep(3600):
+                break
     logger.info("Intel Briefing scheduler stopped")
 
 
@@ -572,7 +689,7 @@ async def _release_watch_scheduler(app: Application) -> None:
     """Run persisted release watches daily at 9 AM Israel time."""
     logger.info("Starting release watch scheduler (9 AM Israel time)")
 
-    while not _shutdown_requested:
+    while not is_shutdown_requested():
         try:
             wait_seconds = _seconds_until_time(9, 0)
             if await _interruptible_sleep(wait_seconds):
@@ -581,18 +698,21 @@ async def _release_watch_scheduler(app: Application) -> None:
             state = _get_state(app)
             now = time.time()
             if (now - state.last_release_watch_run) < (22 * 3600):
-                await _interruptible_sleep(300)
+                if await _interruptible_sleep(300):
+                    break
                 continue
 
             await check_release_watches(app)
             state.last_release_watch_run = now
             state.save(force=True)
-            await _interruptible_sleep(120)
+            if await _interruptible_sleep(120):
+                break
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Release watch scheduler error")
-            await _interruptible_sleep(3600)
+            if await _interruptible_sleep(3600):
+                break
 
     logger.info("Release watch scheduler stopped")
 
@@ -629,7 +749,7 @@ async def _media_cleanup_loop(app: Application) -> None:
         settings.BOT_AUTO_DELETE_MEDIA_HOURS,
         _MEDIA_CLEANUP_INTERVAL_S,
     )
-    while not _shutdown_requested:
+    while not is_shutdown_requested():
         try:
             state = _get_state(app)
             expired = state.pop_expired_media(max_age_s)
@@ -653,7 +773,7 @@ async def _media_cleanup_loop(app: Application) -> None:
 async def _reminders_loop(app: Application) -> None:
     """Periodically check and send due reminders."""
     logger.info("Starting reminders loop (interval=30s)")
-    while not _shutdown_requested:
+    while not is_shutdown_requested():
         try:
             state = _get_state(app)
             due = state.pop_due_reminders()
@@ -686,7 +806,7 @@ async def _network_inventory_loop(app: Application) -> None:
         ",".join(settings.NETWORK_INVENTORY_TARGETS),
         interval_s,
     )
-    while not _shutdown_requested:
+    while not is_shutdown_requested():
         try:
             start = time.monotonic()
             state = _get_state(app)

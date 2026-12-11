@@ -21,7 +21,7 @@ from telegram.constants import ParseMode
 from telegram.error import RetryAfter
 from telegram.ext import ContextTypes
 
-from .. import config
+from .. import background, config
 from ..ai_delivery import build_streaming_delivery
 from ..ai_service import GenerationTarget, create_text_provider
 from ..models.bot_state import CFRunRecord
@@ -319,10 +319,12 @@ async def cmd_ollamapull(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         "last_update": now,
     }
 
-    def _clear_task(_task: asyncio.Task) -> None:
-        app.bot_data.pop(_OLLAMA_PULL_KEY, None)
+    def _clear_task(done_task: asyncio.Task[Any]) -> None:
+        current = app.bot_data.get(_OLLAMA_PULL_KEY)
+        if not isinstance(current, dict) or current.get("task") is done_task:
+            app.bot_data.pop(_OLLAMA_PULL_KEY, None)
 
-    task.add_done_callback(_clear_task)
+    background.track_app_task(app, "ollama_pull", task, on_done=_clear_task)
 
 
 async def cmd_ollamastatus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

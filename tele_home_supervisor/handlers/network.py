@@ -15,7 +15,7 @@ from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from .. import cli, config, network_inventory, services, view
+from .. import background, cli, config, network_inventory, services, view
 from ..models.managed_host import ManagedHost
 from .common import (
     get_state,
@@ -954,41 +954,47 @@ def _schedule_power_state_watch(
     online: bool,
 ) -> None:
     async def _watch() -> None:
-        timeout_s = max(1.0, config.WOL_VERIFY_TIMEOUT_S)
-        interval_s = max(1.0, config.WOL_VERIFY_INTERVAL_S)
-        start = time.monotonic()
-        target_state = "online" if online else "offline"
-        while (time.monotonic() - start) < timeout_s:
-            is_online = await _ping_once(host)
-            if is_online == online:
-                elapsed = int(time.monotonic() - start)
-                emoji = "🟢" if online else "⚫"
-                verb = "powered up" if online else "powered off"
-                await context.application.bot.send_message(
-                    chat_id=chat_id,
-                    text=(
-                        f"{emoji} Host <code>{html.escape(host)}</code> appears to have "
-                        f"{verb} after {elapsed}s."
-                    ),
-                    parse_mode=ParseMode.HTML,
-                )
-                return
-            await asyncio.sleep(interval_s)
+        try:
+            timeout_s = max(1.0, config.WOL_VERIFY_TIMEOUT_S)
+            interval_s = max(1.0, config.WOL_VERIFY_INTERVAL_S)
+            start = time.monotonic()
+            target_state = "online" if online else "offline"
+            while (time.monotonic() - start) < timeout_s:
+                is_online = await _ping_once(host)
+                if is_online == online:
+                    elapsed = int(time.monotonic() - start)
+                    emoji = "🟢" if online else "⚫"
+                    verb = "powered up" if online else "powered off"
+                    await context.application.bot.send_message(
+                        chat_id=chat_id,
+                        text=(
+                            f"{emoji} Host <code>{html.escape(host)}</code> appears to have "
+                            f"{verb} after {elapsed}s."
+                        ),
+                        parse_mode=ParseMode.HTML,
+                    )
+                    return
+                await asyncio.sleep(interval_s)
 
-        await context.application.bot.send_message(
-            chat_id=chat_id,
-            text=(
-                "⚠️ Timed out waiting for <code>"
-                f"{html.escape(host)}</code> to become {target_state}."
-            ),
-            parse_mode=ParseMode.HTML,
-        )
+            await context.application.bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    "⚠️ Timed out waiting for <code>"
+                    f"{html.escape(host)}</code> to become {target_state}."
+                ),
+                parse_mode=ParseMode.HTML,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Power state watch failed for host=%s", host)
 
     app = getattr(context, "application", None)
     if app is not None and hasattr(app, "create_task"):
-        app.create_task(_watch())
+        task = app.create_task(_watch())
     else:
-        asyncio.create_task(_watch())
+        task = asyncio.create_task(_watch())
+    background.track_app_task(app, f"power_watch:{chat_id}:{host}", task, unique=True)
 
 
 async def _ping_once(host: str) -> bool:
