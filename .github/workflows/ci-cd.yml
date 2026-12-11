@@ -492,23 +492,48 @@ jobs:
             echo "No image digest available; skipping signing."
             exit 0
           fi
-          attempt=1
-          max_attempts=5
-          delay=5
-          while true; do
-            if cosign sign --yes --recursive \
-              "${REGISTRY}/${IMAGE_NAME_LOW}@${IMAGE_DIGEST}"; then
-              break
-            fi
-            if [ "$attempt" -ge "$max_attempts" ]; then
-              echo "Cosign signing failed after ${max_attempts} attempts."
-              exit 1
-            fi
-            echo "Cosign sign attempt ${attempt}/${max_attempts} failed;" \
-              "retrying in ${delay}s..."
-            sleep "$delay"
-            attempt=$((attempt + 1))
-            delay=$((delay * 2))
+          IMAGE_BASE="${REGISTRY}/${IMAGE_NAME_LOW}"
+          INDEX_REF="${IMAGE_BASE}@${IMAGE_DIGEST}"
+          DIGESTS=("$IMAGE_DIGEST")
+          RAW_MANIFEST="$(
+            docker buildx imagetools inspect --raw \
+              "${INDEX_REF}" 2>/dev/null || true
+          )"
+          if [ -n "$RAW_MANIFEST" ]; then
+            JQ_FILTER='.manifests[]? | select('
+            JQ_FILTER+='(.annotations["vnd.docker.reference.type"] // "")'
+            JQ_FILTER+=' != "attestation-manifest") | .digest // empty'
+            while IFS= read -r child; do
+              if [ -n "$child" ] && [ "$child" != "$IMAGE_DIGEST" ]; then
+                DIGESTS+=("$child")
+              fi
+            done < <(
+              printf '%s\n' "$RAW_MANIFEST" | jq -r "$JQ_FILTER" 2>/dev/null \
+                || true
+            )
+          fi
+          for digest in "${DIGESTS[@]}"; do
+            attempt=1
+            max_attempts=10
+            delay=3
+            while true; do
+              if cosign sign --yes "${IMAGE_BASE}@${digest}"; then
+                break
+              fi
+              if [ "$attempt" -ge "$max_attempts" ]; then
+                echo "Cosign signing of ${digest} failed" \
+                  "after ${max_attempts} attempts."
+                exit 1
+              fi
+              echo "Cosign sign (${digest}) attempt" \
+                "${attempt}/${max_attempts} failed; retry in ${delay}s..."
+              sleep "$delay"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+              if [ "$delay" -gt 15 ]; then
+                delay=15
+              fi
+            done
           done
 
       - name: Pull image for SBOM (arm64)
@@ -551,8 +576,8 @@ jobs:
             exit 0
           fi
           attempt=1
-          max_attempts=5
-          delay=5
+          max_attempts=10
+          delay=3
           while true; do
             if cosign attest --yes --type spdxjson \
               --predicate sbom.spdx.json \
@@ -568,6 +593,9 @@ jobs:
             sleep "$delay"
             attempt=$((attempt + 1))
             delay=$((delay * 2))
+            if [ "$delay" -gt 15 ]; then
+              delay=15
+            fi
           done
 
       - name: Upload SBOM artifact
