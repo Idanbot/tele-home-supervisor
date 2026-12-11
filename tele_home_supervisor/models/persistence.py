@@ -98,8 +98,11 @@ def serialize(state: BotState) -> dict:
     }
 
 
-def save(state: BotState, path: Path) -> None:
-    """Persist compact state as a single SQLite document."""
+def save(state: BotState, path: Path) -> bool:
+    """Persist compact state as a single SQLite document.
+
+    Returns ``True`` if the write committed, ``False`` on failure.
+    """
     try:
         payload = json.dumps(serialize(state), separators=(",", ":"), sort_keys=True)
         with database.connect(path) as connection:
@@ -113,8 +116,10 @@ def save(state: BotState, path: Path) -> None:
                 """,
                 (payload, time.time()),
             )
+        return True
     except Exception:
         logger.exception("Failed to save bot state")
+        return False
 
 
 def load(state: BotState, path: Path) -> None:

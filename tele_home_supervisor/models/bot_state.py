@@ -695,8 +695,11 @@ class BotState:
         granted_at: float | None = None,
         username: str | None = None,
         user_name: str | None = None,
-    ) -> None:
-        """Grant auth to a user until expiry time (wall-clock via time.time())."""
+    ) -> bool:
+        """Grant auth to a user until expiry time (wall-clock via time.time()).
+
+        Returns ``True`` if the updated auth grant was persisted to disk.
+        """
         start = granted_at if granted_at is not None else time.time()
         existing = self.auth_records.get(user_id)
         self.auth_grants[user_id] = expiry
@@ -712,7 +715,7 @@ class BotState:
             else getattr(existing, "user_name", None),
         )
         self.clear_auth_failures(user_id, save=False)
-        self.save(force=True)
+        return self.save(force=True)
 
     def revoke_auth(self, user_id: int) -> None:
         """Revoke auth for a user."""
@@ -965,12 +968,17 @@ class BotState:
         persistence.load_network_inventory(self, self._database_file)
         self._state_loaded = True
 
-    def save(self, force: bool = False) -> None:
-        """Save basic state to disk with throttling."""
+    def save(self, force: bool = False) -> bool:
+        """Save basic state to disk with throttling.
+
+        Returns ``True`` if saved (or skipped by throttle), ``False`` on write error.
+        """
         if not force and (time.time() - self._last_save.get("state", 0) < 1.0):
-            return
-        persistence.save(self, self._database_file)
-        self._last_save["state"] = time.time()
+            return True
+        saved = persistence.save(self, self._database_file)
+        if saved:
+            self._last_save["state"] = time.time()
+        return saved
 
     def save_audit(self, force: bool = False) -> None:
         """Save audit log to disk with throttling."""

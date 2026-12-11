@@ -167,7 +167,7 @@ async def cmd_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         if part
     ).strip()
-    state.grant_auth(
+    persisted = state.grant_auth(
         user_id,
         expiry,
         granted_at=granted_at,
@@ -179,7 +179,13 @@ async def cmd_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         duration = f"{int(ttl_hours // 24)} day{'s' if ttl_hours // 24 != 1 else ''}"
     else:
         duration = f"{int(ttl_hours)} hour{'s' if int(ttl_hours) != 1 else ''}"
-    await update.message.reply_text(f"✅ Authorized for {duration}.")
+    if persisted:
+        await update.message.reply_text(f"✅ Authorized for {duration}.")
+    else:
+        await update.message.reply_text(
+            f"✅ Authorized for {duration}.\n"
+            "⚠️ Warning: failed to persist auth to disk; it may not survive a restart."
+        )
 
 
 async def cmd_check_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

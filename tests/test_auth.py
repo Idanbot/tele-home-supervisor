@@ -6,6 +6,8 @@ from conftest import DummyContext, DummyUpdate
 from tele_home_supervisor import config
 from tele_home_supervisor.handlers import meta
 from tele_home_supervisor.handlers.common import get_state
+from tele_home_supervisor.models import persistence
+from tele_home_supervisor.models.bot_state import BOT_STATE_KEY, BotState
 
 
 @pytest.mark.asyncio
@@ -74,7 +76,7 @@ async def test_cmd_auth_rejects_invalid_code(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_cmd_auth_accepts_valid_code(monkeypatch) -> None:
+async def test_cmd_auth_accepts_valid_code(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(config, "ALLOWED", {123})
     monkeypatch.setattr(config, "BOT_AUTH_TOTP_SECRET", "BASE32")
 
@@ -86,19 +88,52 @@ async def test_cmd_auth_accepts_valid_code(monkeypatch) -> None:
             return otp == "123456" and self.secret == "BASE32"
 
     monkeypatch.setattr(meta.pyotp, "TOTP", DummyTotp)
+    db_path = tmp_path / "state.sqlite3"
     update = DummyUpdate(chat_id=123, user_id=123)
     context = DummyContext(args=["123456"])
+    state = BotState(_database_file=db_path)
+    state._state_loaded = True
+    context.application.bot_data[BOT_STATE_KEY] = state
 
     await meta.cmd_auth(update, context)
 
     assert update.message.replies == ["✅ Authorized for 7 days."]
-    state = get_state(context.application)
     expiry = state.auth_grants.get(update.effective_user.id)
     assert expiry is not None
     assert expiry > time.time()
     record = state.auth_records.get(update.effective_user.id)
     assert record is not None
     assert record.expires_at == expiry
+
+    # Verify auth survives a restart (fresh BotState loaded from the same SQLite DB)
+    reloaded = BotState(_database_file=db_path)
+    reloaded.load_state()
+    assert reloaded.auth_grants.get(update.effective_user.id) == pytest.approx(expiry)
+    assert reloaded.auth_records.get(update.effective_user.id) is not None
+
+
+@pytest.mark.asyncio
+async def test_cmd_auth_warns_when_persistence_fails(monkeypatch) -> None:
+    monkeypatch.setattr(config, "ALLOWED", {123})
+    monkeypatch.setattr(config, "BOT_AUTH_TOTP_SECRET", "BASE32")
+    monkeypatch.setattr(persistence, "save", lambda *_args, **_kwargs: False)
+
+    class DummyTotp:
+        def __init__(self, secret: str) -> None:
+            self.secret = secret
+
+        def verify(self, otp: str, valid_window: int = 0) -> bool:
+            return otp == "123456"
+
+    monkeypatch.setattr(meta.pyotp, "TOTP", DummyTotp)
+    update = DummyUpdate(chat_id=123, user_id=123)
+    context = DummyContext(args=["123456"])
+
+    await meta.cmd_auth(update, context)
+
+    assert len(update.message.replies) == 1
+    assert "✅ Authorized for 7 days." in update.message.replies[0]
+    assert "failed to persist auth" in update.message.replies[0]
 
 
 @pytest.mark.asyncio

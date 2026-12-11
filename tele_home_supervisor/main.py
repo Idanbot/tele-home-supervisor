@@ -106,7 +106,7 @@ async def _post_shutdown(app: Application) -> None:
     state: BotState = app.bot_data.get(BOT_STATE_KEY)  # type: ignore[assignment]
     if state is not None:
         await cancel_tasks(state)
-        state.save()
+        state.save(force=True)
     logger.info("Shutdown complete")
 
 
