@@ -463,8 +463,7 @@ async def cmd_metrics(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if chart:
         caption = view.render_command_metrics(metrics)
         # Truncate caption if too long for photo caption (1024 chars)
-        if len(caption) > 1000:
-            caption = caption[:997] + "..."
+        caption = view.truncate_html(caption, 1000)
         try:
             await tracked_reply_photo(
                 update.message,

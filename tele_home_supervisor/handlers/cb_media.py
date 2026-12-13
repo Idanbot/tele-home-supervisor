@@ -166,7 +166,10 @@ async def handle_tmdb_page(query, context, data: str) -> None:
     msg = view.render_tmdb_list(title, items)
     keyboard = build_tmdb_keyboard(key, items, page, total_pages)
     await safe_edit_message_text(
-        query, msg[:4000], parse_mode=ParseMode.HTML, reply_markup=keyboard
+        query,
+        view.truncate_html(msg, 4000),
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
     )
 
 

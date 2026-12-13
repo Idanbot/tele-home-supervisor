@@ -50,6 +50,7 @@ async def cmd_audit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
 
     lines = [_format_entry(entry) for entry in entries]
-    msg = f"{view.bold('Audit log:')}\n{view.pre('\\n'.join(lines))}"
-    for part in view.chunk(msg, size=4000):
+    for part in view.chunk_pre(
+        "\n".join(lines), header=view.bold("Audit log:"), size=4000
+    ):
         await update.message.reply_text(part, parse_mode=ParseMode.HTML)

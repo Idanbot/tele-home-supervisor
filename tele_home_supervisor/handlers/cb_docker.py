@@ -259,7 +259,10 @@ async def handle_dlogs_page(
     lines = await _get_log_lines(state, container, refresh=refresh, since=since)
     msg, keyboard, _ = _render_logs_page(container, lines, start, since=since)
     await safe_edit_message_text(
-        query, msg[:4000], parse_mode=ParseMode.HTML, reply_markup=keyboard
+        query,
+        view.truncate_html(msg, 4000),
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
     )
 
 
@@ -272,7 +275,7 @@ async def handle_dhealth_callback(query, context, container: str) -> None:
         await query.message.reply_text(f"❌ Unknown container: {container}")
         return
     msg = await services.healthcheck_container(container)
-    await query.message.reply_text(f"<pre>{msg}</pre>", parse_mode=ParseMode.HTML)
+    await query.message.reply_text(view.pre(msg), parse_mode=ParseMode.HTML)
 
 
 async def handle_dstats_callback(query, context, container: str) -> None:
@@ -319,7 +322,10 @@ async def _update_docker_message(query, context, page: int, refresh: bool) -> No
     keyboard = build_docker_keyboard(container_names, page=page)
 
     await safe_edit_message_text(
-        query, msg[:4000], parse_mode=ParseMode.HTML, reply_markup=keyboard
+        query,
+        view.truncate_html(msg, 4000),
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
     )
 
 

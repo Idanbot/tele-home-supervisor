@@ -163,9 +163,7 @@ async def cmd_ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await guard_sensitive(update, context):
         return
     if not context.args or len(context.args) == 0:
-        await update.message.reply_text(
-            "Usage: /ping <ip_or_host> [count]", parse_mode=ParseMode.HTML
-        )
+        await update.message.reply_text("Usage: /ping <ip_or_host> [count]")
         return
     host = context.args[0]
     set_audit_target(context, host)

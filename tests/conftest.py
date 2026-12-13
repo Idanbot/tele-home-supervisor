@@ -30,7 +30,9 @@ class DummyMessage:
 
     def __init__(self) -> None:
         self.replies: list[str] = []
+        self.reply_kwargs: list[dict[str, Any]] = []
         self.photos: list[tuple[Any, str]] = []  # (photo, caption)
+        self.photo_kwargs: list[dict[str, Any]] = []
         self.voices: list[tuple[Any, str]] = []  # (voice, caption)
         self.reply_to_message: DummyMessage | None = None
         self.document = None
@@ -38,12 +40,14 @@ class DummyMessage:
         self.caption = ""
         self._edit_text_calls: list[str] = []
 
-    async def reply_text(self, text: str, **_: Any) -> DummyMessage:
+    async def reply_text(self, text: str, **kwargs: Any) -> DummyMessage:
         self.replies.append(text)
+        self.reply_kwargs.append(kwargs)
         return self
 
-    async def reply_photo(self, photo: Any, caption: str = "", **_: Any) -> None:
+    async def reply_photo(self, photo: Any, caption: str = "", **kwargs: Any) -> None:
         self.photos.append((photo, caption))
+        self.photo_kwargs.append(kwargs)
 
     async def reply_voice(self, voice: Any, caption: str = "", **_: Any) -> None:
         self.voices.append((voice, caption))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 import time
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -35,32 +36,273 @@ def pre(text: str) -> str:
     return f"<pre>{html.escape(str(text))}</pre>"
 
 
+_HTML_TOKEN_RE = re.compile(
+    r"(?P<close></(?P<close_name>[a-zA-Z][a-zA-Z0-9-]*)>)"
+    r"|(?P<open><(?P<open_name>[a-zA-Z][a-zA-Z0-9-]*)(?:\s[^<>]*)?>)"
+    r"|(?P<entity>&(?:[a-zA-Z][a-zA-Z0-9]+|#\d+|#x[0-9a-fA-F]+);)"
+    r"|(?P<text>[^<&]+|.)",
+    re.DOTALL,
+)
+
+
+def _closing_tags_len(stack: list[tuple[str, str]]) -> int:
+    return sum(len(name) + 3 for name, _ in stack)
+
+
+def _closing_tags_str(stack: list[tuple[str, str]]) -> str:
+    return "".join(f"</{name}>" for name, _ in reversed(stack))
+
+
+def _pop_tag(stack: list[tuple[str, str]], name: str) -> None:
+    target = name.lower()
+    for idx in range(len(stack) - 1, -1, -1):
+        if stack[idx][0].lower() == target:
+            stack.pop(idx)
+            return
+
+
+def _advance_tag_stack(
+    text: str, stack: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    updated = list(stack)
+    for match in _HTML_TOKEN_RE.finditer(text):
+        open_name = match.group("open_name")
+        if open_name:
+            updated.append((open_name, match.group("open")))
+        else:
+            close_name = match.group("close_name")
+            if close_name:
+                _pop_tag(updated, close_name)
+    return updated
+
+
+def truncate_html(msg: str, max_len: int = 4000, suffix: str = "...") -> str:
+    """Truncate a Telegram HTML string without breaking tags or entities."""
+    if len(msg) <= max_len:
+        return msg
+    if max_len <= 0:
+        return ""
+    if max_len <= len(suffix):
+        return suffix[:max_len]
+
+    out: list[str] = []
+    out_len = 0
+    stack: list[tuple[str, str]] = []
+    suffix_len = len(suffix)
+
+    for match in _HTML_TOKEN_RE.finditer(msg):
+        open_name = match.group("open_name")
+        if open_name:
+            tok = match.group("open")
+            new_close_len = _closing_tags_len(stack) + len(open_name) + 3
+            if out_len + len(tok) + suffix_len + new_close_len > max_len:
+                break
+            out.append(tok)
+            out_len += len(tok)
+            stack.append((open_name, tok))
+            continue
+
+        close_name = match.group("close_name")
+        if close_name:
+            tok = match.group("close")
+            _pop_tag(stack, close_name)
+            out.append(tok)
+            out_len += len(tok)
+            continue
+
+        entity = match.group("entity")
+        if entity:
+            if out_len + len(entity) + suffix_len + _closing_tags_len(stack) > max_len:
+                break
+            out.append(entity)
+            out_len += len(entity)
+            continue
+
+        text = match.group("text")
+        avail = max_len - out_len - suffix_len - _closing_tags_len(stack)
+        if len(text) <= avail:
+            out.append(text)
+            out_len += len(text)
+        else:
+            if avail > 0:
+                out.append(text[:avail])
+                out_len += avail
+            break
+
+    # Drop trailing open tags that received no content before truncation.
+    while out and stack and out[-1] == stack[-1][1]:
+        out.pop()
+        stack.pop()
+
+    out.append(_closing_tags_str(stack))
+    out.append(suffix)
+    return "".join(out)
+
+
+def chunk_pre(text: str, *, header: str = "", size: int = 4000) -> list[str]:
+    """Chunk raw text before wrapping each chunk in <pre>...</pre> tags."""
+    raw = str(text)
+    chunks: list[str] = []
+    header_prefix = f"{header}\n" if header else ""
+
+    def _prefix_for_next() -> str:
+        return f"{header_prefix}<pre>" if not chunks else "<pre>"
+
+    prefix = _prefix_for_next()
+    suffix = "</pre>"
+    if len(prefix) + len(suffix) >= size and header:
+        chunks.append(truncate_html(header, size))
+        header_prefix = ""
+        prefix = "<pre>"
+
+    max_body = max(1, size - len(prefix) - len(suffix))
+    current = ""
+
+    def _flush() -> None:
+        nonlocal current, prefix, max_body
+        chunks.append(f"{prefix}{current}{suffix}")
+        current = ""
+        prefix = _prefix_for_next()
+        max_body = max(1, size - len(prefix) - len(suffix))
+
+    raw_lines = raw.splitlines()
+    if not raw_lines:
+        return [f"{prefix}{suffix}"]
+
+    for raw_line in raw_lines:
+        esc_line = html.escape(raw_line)
+        added_len = len(esc_line) + (1 if current else 0)
+        if len(current) + added_len <= max_body:
+            current = f"{current}\n{esc_line}" if current else esc_line
+            continue
+
+        if current:
+            _flush()
+
+        if len(esc_line) <= max_body:
+            current = esc_line
+            continue
+
+        # Single line exceeds chunk budget: split raw characters before escaping
+        # so HTML entities are never broken across chunks.
+        piece = ""
+        for ch in raw_line:
+            esc_ch = html.escape(ch)
+            if piece and len(piece) + len(esc_ch) > max_body:
+                current = piece
+                _flush()
+                piece = esc_ch
+            else:
+                piece += esc_ch
+        current = piece
+
+    if current or not chunks:
+        _flush()
+    return chunks
+
+
 def chunk(msg: str, size: int = 4000) -> list[str]:
-    """Split message into chunks ensuring no chunk exceeds size limit."""
+    """Split message into HTML-safe chunks ensuring no chunk exceeds size limit."""
     if len(msg) <= size:
         return [msg]
 
     lines = msg.splitlines()
     chunks: list[str] = []
-    current = ""
+    stack: list[tuple[str, str]] = []
+    buf: list[str] = []
+    buf_len = 0
+    has_content = False
+
+    def _flush() -> None:
+        nonlocal buf, buf_len, has_content
+        if not has_content:
+            return
+        chunks.append("".join(buf) + _closing_tags_str(stack))
+        buf = [open_tag for _, open_tag in stack]
+        buf_len = sum(len(open_tag) for _, open_tag in stack)
+        has_content = False
+
+    def _append_long_line(line: str) -> None:
+        nonlocal buf_len, has_content
+        for match in _HTML_TOKEN_RE.finditer(line):
+            open_name = match.group("open_name")
+            if open_name:
+                tok = match.group("open")
+                new_close_len = _closing_tags_len(stack) + len(open_name) + 3
+                if has_content and buf_len + len(tok) + new_close_len > size:
+                    _flush()
+                buf.append(tok)
+                buf_len += len(tok)
+                stack.append((open_name, tok))
+                has_content = True
+                continue
+
+            close_name = match.group("close_name")
+            if close_name:
+                tok = match.group("close")
+                _pop_tag(stack, close_name)
+                buf.append(tok)
+                buf_len += len(tok)
+                has_content = True
+                continue
+
+            entity = match.group("entity")
+            if entity:
+                if (
+                    has_content
+                    and buf_len + len(entity) + _closing_tags_len(stack) > size
+                ):
+                    _flush()
+                buf.append(entity)
+                buf_len += len(entity)
+                has_content = True
+                continue
+
+            text = match.group("text")
+            pos = 0
+            while pos < len(text):
+                avail = size - buf_len - _closing_tags_len(stack)
+                if avail <= 0:
+                    if has_content:
+                        _flush()
+                        avail = size - buf_len - _closing_tags_len(stack)
+                    if avail <= 0:
+                        avail = 1
+                part = text[pos : pos + avail]
+                buf.append(part)
+                buf_len += len(part)
+                has_content = True
+                pos += len(part)
+                if pos < len(text):
+                    _flush()
+
     for line in lines:
-        if len(line) > size:
-            if current:
-                chunks.append(current)
-                current = ""
-            start = 0
-            while start < len(line):
-                chunks.append(line[start : start + size])
-                start += size
+        next_stack = _advance_tag_stack(line, stack)
+        next_close_len = _closing_tags_len(next_stack)
+        sep = "\n" if has_content else ""
+        if buf_len + len(sep) + len(line) + next_close_len <= size:
+            if sep:
+                buf.append(sep)
+                buf_len += 1
+            buf.append(line)
+            buf_len += len(line)
+            stack = next_stack
+            has_content = True
             continue
-        added_length = len(line) + (1 if current else 0)
-        if len(current) + added_length > size and current:
-            chunks.append(current)
-            current = line
+
+        if has_content:
+            _flush()
+
+        if buf_len + len(line) + next_close_len <= size:
+            buf.append(line)
+            buf_len += len(line)
+            stack = next_stack
+            has_content = True
         else:
-            current = f"{current}\n{line}" if current else line
-    if current:
-        chunks.append(current)
+            _append_long_line(line)
+
+    if has_content:
+        _flush()
     return chunks
 
 

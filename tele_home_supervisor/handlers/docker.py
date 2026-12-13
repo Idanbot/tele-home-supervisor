@@ -228,7 +228,7 @@ async def cmd_dlogs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if known_containers and container_name not in known_containers:
         await reply_usage_with_suggestions(
             update,
-            "/dlogs &lt;container&gt; [page] [--since <time>] [--file]",
+            "/dlogs &lt;container&gt; [page] [--since &lt;time&gt;] [--file]",
             state.suggest("containers", query=container_name, limit=5),
         )
         return
@@ -299,7 +299,7 @@ async def cmd_dhealth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
         return
     # Simple formatting
-    await update.message.reply_text(f"<pre>{msg}</pre>", parse_mode=ParseMode.HTML)
+    await update.message.reply_text(view.pre(msg), parse_mode=ParseMode.HTML)
 
 
 async def cmd_ports(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -321,9 +321,7 @@ async def cmd_ports(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     # Formatting
 
-    formatted = f"{view.bold('Listening Ports:')}\n{view.pre(msg)}"
-
-    for part in view.chunk(formatted, size=4000):
+    for part in view.chunk_pre(msg, header=view.bold("Listening Ports:"), size=4000):
         await update.message.reply_text(part, parse_mode=ParseMode.HTML)
 
 

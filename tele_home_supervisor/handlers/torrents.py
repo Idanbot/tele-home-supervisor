@@ -39,9 +39,7 @@ async def cmd_torrent_add(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not await guard_sensitive(update, context):
         return
     if not context.args:
-        await update.message.reply_text(
-            "Usage: /tadd <torrent> [save_path]", parse_mode=ParseMode.HTML
-        )
+        await update.message.reply_text("Usage: /tadd <torrent> [save_path]")
         return
     torrent = context.args[0]
     save_path = context.args[1] if len(context.args) > 1 else "/downloads"
@@ -81,7 +79,7 @@ async def cmd_torrent_status(
     keyboard = build_torrent_keyboard(torrents, page=page) if torrents else None
 
     await update.message.reply_text(
-        msg[:4000], parse_mode=ParseMode.HTML, reply_markup=keyboard
+        view.truncate_html(msg, 4000), parse_mode=ParseMode.HTML, reply_markup=keyboard
     )
 
 
@@ -92,14 +90,16 @@ async def cmd_torrent_stop(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     await state.maybe_refresh("torrents")
     if not context.args:
         await reply_usage_with_suggestions(
-            update, "/tstop <torrent>", state.suggest("torrents", limit=5)
+            update, "/tstop &lt;torrent&gt;", state.suggest("torrents", limit=5)
         )
         return
     name = " ".join(context.args)
     set_audit_target(context, name)
     if not _has_torrent_match(state.get_cached("torrents"), name):
         await reply_usage_with_suggestions(
-            update, "/tstop <torrent>", state.suggest("torrents", query=name, limit=5)
+            update,
+            "/tstop &lt;torrent&gt;",
+            state.suggest("torrents", query=name, limit=5),
         )
         return
     res = await services.torrent_stop(name)
@@ -113,14 +113,16 @@ async def cmd_torrent_start(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     await state.maybe_refresh("torrents")
     if not context.args:
         await reply_usage_with_suggestions(
-            update, "/tstart <torrent>", state.suggest("torrents", limit=5)
+            update, "/tstart &lt;torrent&gt;", state.suggest("torrents", limit=5)
         )
         return
     name = " ".join(context.args)
     set_audit_target(context, name)
     if not _has_torrent_match(state.get_cached("torrents"), name):
         await reply_usage_with_suggestions(
-            update, "/tstart <torrent>", state.suggest("torrents", query=name, limit=5)
+            update,
+            "/tstart &lt;torrent&gt;",
+            state.suggest("torrents", query=name, limit=5),
         )
         return
     res = await services.torrent_start(name)
@@ -161,7 +163,7 @@ async def cmd_torrent_delete(
     await state.maybe_refresh("torrents")
     if not context.args:
         await reply_usage_with_suggestions(
-            update, "/tdelete <torrent> yes", state.suggest("torrents", limit=5)
+            update, "/tdelete &lt;torrent&gt; yes", state.suggest("torrents", limit=5)
         )
         return
 
@@ -170,7 +172,7 @@ async def cmd_torrent_delete(
     name = " ".join(context.args[:-1] if confirm else context.args).strip()
     if not name:
         await reply_usage_with_suggestions(
-            update, "/tdelete <torrent> yes", state.suggest("torrents", limit=5)
+            update, "/tdelete &lt;torrent&gt; yes", state.suggest("torrents", limit=5)
         )
         return
 
@@ -195,7 +197,7 @@ async def cmd_torrent_delete(
     if not _has_torrent_match(state.get_cached("torrents"), name):
         await reply_usage_with_suggestions(
             update,
-            "/tdelete <torrent> yes",
+            "/tdelete &lt;torrent&gt; yes",
             state.suggest("torrents", query=name, limit=5),
         )
         return
@@ -330,15 +332,11 @@ async def cmd_pbsearch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if not await guard_sensitive(update, context):
         return
     if not context.args:
-        await update.message.reply_text(
-            "Usage: /pbsearch <query>", parse_mode=ParseMode.HTML
-        )
+        await update.message.reply_text("Usage: /pbsearch <query>")
         return
     query = " ".join(context.args).strip()
     if not query:
-        await update.message.reply_text(
-            "Usage: /pbsearch <query>", parse_mode=ParseMode.HTML
-        )
+        await update.message.reply_text("Usage: /pbsearch <query>")
         return
 
     try:

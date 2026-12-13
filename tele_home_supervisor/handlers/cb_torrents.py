@@ -167,7 +167,10 @@ async def _update_torrent_message(query, context, page: int, refresh: bool) -> N
     keyboard = build_torrent_keyboard(torrents, page=page) if torrents else None
 
     await safe_edit_message_text(
-        query, msg[:4000], parse_mode=ParseMode.HTML, reply_markup=keyboard
+        query,
+        view.truncate_html(msg, 4000),
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
     )
 
 

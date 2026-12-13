@@ -257,7 +257,7 @@ async def cmd_wifiqr(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
 
     ssid = args[0]
-    password = args[1] if len(args) > 1 else ""
+    password = " ".join(args[1:]) if len(args) > 1 else ""
     set_audit_target(context, ssid)
     # "T" parameter: WPA, WEP, or nopass
     auth_type = "WPA" if password else "nopass"
@@ -285,9 +285,10 @@ async def cmd_wifiqr(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         img.save(bio, "PNG")
         bio.seek(0)
 
-        caption = f"WiFi: <code>{ssid}</code>"
+        caption = f"WiFi: {view.code(ssid)}"
         if password:
-            caption += f"\nPassword: <code>{password}</code>"
+            caption += f"\nPassword: {view.code(password)}"
+        caption = view.truncate_html(caption, 1000)
 
         state = get_state(context.application)
         await tracked_reply_photo(
@@ -302,7 +303,7 @@ async def cmd_dns(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await guard_sensitive(update, context):
         return
     if not context.args:
-        await update.message.reply_text("Usage: /dns <name>", parse_mode=ParseMode.HTML)
+        await update.message.reply_text("Usage: /dns <name>")
         return
     name = context.args[0]
     set_audit_target(context, name)
@@ -327,9 +328,7 @@ async def cmd_traceroute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not await guard_sensitive(update, context):
         return
     if not context.args:
-        await update.message.reply_text(
-            "Usage: /traceroute <host> [max_hops]", parse_mode=ParseMode.HTML
-        )
+        await update.message.reply_text("Usage: /traceroute <host> [max_hops]")
         return
     host = context.args[0]
     set_audit_target(context, host)
@@ -375,9 +374,7 @@ async def cmd_traceroute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             )
 
     title = f"Traceroute {host}:"
-    msg = f"{view.bold(title)}\n{view.pre(result)}"
-
-    for part in view.chunk(msg, size=4000):
+    for part in view.chunk_pre(result, header=view.bold(title), size=4000):
         await update.message.reply_text(part, parse_mode=ParseMode.HTML)
 
 
@@ -432,7 +429,8 @@ async def cmd_wol(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             resolved.error or "invalid WOL target configuration",
         )
         await update.message.reply_text(
-            resolved.error or "❌ Invalid WOL target configuration."
+            resolved.error or "❌ Invalid WOL target configuration.",
+            parse_mode=ParseMode.HTML,
         )
         return
 
@@ -449,7 +447,10 @@ async def cmd_wol(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             resolved.mac,
             resolved.ping_host,
         )
-        await update.message.reply_text(f"❌ WOL failed: {html.escape(str(e))}")
+        await update.message.reply_text(
+            f"❌ WOL failed: {html.escape(str(e))}",
+            parse_mode=ParseMode.HTML,
+        )
         return
 
     lines = [
@@ -494,6 +495,7 @@ async def cmd_wolshutdown(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         )
         await update.message.reply_text(
             resolved.error or "❌ WOL shutdown is not configured.",
+            parse_mode=ParseMode.HTML,
         )
         return
 
@@ -634,7 +636,7 @@ def _resolve_wol_request(target: str) -> _ResolvedWolRequest:
         if not mac:
             return _ResolvedWolRequest(
                 ok=False,
-                error="Usage: /wol <mac|ip>\n"
+                error="Usage: /wol &lt;mac|ip&gt;\n"
                 "Or configure MANAGED_HOSTS_JSON and optionally DEFAULT_MANAGED_HOST.",
             )
         return _ResolvedWolRequest(

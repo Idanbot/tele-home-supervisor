@@ -137,7 +137,6 @@ async def cmd_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         if len(args) < 4:
             await update.message.reply_text(
                 "Usage: /alerts add <metric> <operator> <value> [duration]",
-                parse_mode=ParseMode.HTML,
             )
             return
         metric = normalize_metric(args[1])
@@ -151,7 +150,6 @@ async def cmd_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         if operator not in _VALID_OPERATORS:
             await update.message.reply_text(
                 "Invalid operator. Use one of: > >= < <= = !=",
-                parse_mode=ParseMode.HTML,
             )
             return
         definition = get_metric_def(metric)
@@ -204,9 +202,7 @@ async def cmd_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
     if action == "remove":
         if len(args) < 2:
-            await update.message.reply_text(
-                "Usage: /alerts remove <id>", parse_mode=ParseMode.HTML
-            )
+            await update.message.reply_text("Usage: /alerts remove <id>")
             return
         rule_id = args[1]
         set_audit_target(context, rule_id)
@@ -219,7 +215,6 @@ async def cmd_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         if len(args) < 5:
             await update.message.reply_text(
                 "Usage: /alerts edit <id> <metric> <operator> <value> [duration]",
-                parse_mode=ParseMode.HTML,
             )
             return
         rule_id = args[1]
@@ -240,7 +235,6 @@ async def cmd_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         if operator not in _VALID_OPERATORS:
             await update.message.reply_text(
                 "Invalid operator. Use one of: > >= < <= = !=",
-                parse_mode=ParseMode.HTML,
             )
             return
         definition = get_metric_def(metric)
