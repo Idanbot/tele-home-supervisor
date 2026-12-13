@@ -10,8 +10,8 @@ from telegram.ext import ContextTypes
 
 from .. import background
 from ..models.release_watch import VIDEO_QUALITIES, WATCH_KINDS
-from ..state import BOT_STATE_KEY, BotState
-from .common import guard_sensitive
+from ..state import BotState
+from .common import get_state, guard_sensitive
 
 
 def _usage() -> str:
@@ -47,7 +47,7 @@ async def cmd_releasewatch(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not await guard_sensitive(update, context):
         return
 
-    state: BotState = context.application.bot_data.setdefault(BOT_STATE_KEY, BotState())
+    state: BotState = get_state(context.application)
     chat_id = update.effective_chat.id
     args = context.args
 

@@ -11,6 +11,8 @@ import json
 import logging
 import time
 from collections import deque
+from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +34,17 @@ if TYPE_CHECKING:
     from .bot_state import BotState
 
 logger = logging.getLogger(__name__)
+
+_AUDIT_MAX_PER_CHAT = 200
+_MAGNET_CACHE_TTL_S = 30 * 60
+_MAGNET_CACHE_MAX = 200
+
+_SQLITE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sqlite-io")
+
+
+def get_executor() -> ThreadPoolExecutor:
+    """Return the shared single-thread executor for off-loop SQLite I/O."""
+    return _SQLITE_EXECUTOR
 
 
 def serialize(state: BotState) -> dict:
@@ -98,13 +111,15 @@ def serialize(state: BotState) -> dict:
     }
 
 
-def save(state: BotState, path: Path) -> bool:
-    """Persist compact state as a single SQLite document.
+def serialize_payload(state: BotState) -> str:
+    """Serialize compact bot state into a canonical JSON string."""
+    return json.dumps(serialize(state), separators=(",", ":"), sort_keys=True)
 
-    Returns ``True`` if the write committed, ``False`` on failure.
-    """
+
+def write_core(path: Path, payload: str, updated_at: float | None = None) -> bool:
+    """Write a pre-serialized compact state document to SQLite."""
     try:
-        payload = json.dumps(serialize(state), separators=(",", ":"), sort_keys=True)
+        ts = time.time() if updated_at is None else updated_at
         with database.connect(path) as connection:
             connection.execute(
                 """
@@ -114,12 +129,25 @@ def save(state: BotState, path: Path) -> bool:
                     payload = excluded.payload,
                     updated_at = excluded.updated_at
                 """,
-                (payload, time.time()),
+                (payload, ts),
             )
         return True
     except Exception:
         logger.exception("Failed to save bot state")
         return False
+
+
+def save(state: BotState, path: Path) -> bool:
+    """Persist compact state as a single SQLite document.
+
+    Returns ``True`` if the write committed, ``False`` on failure.
+    """
+    try:
+        payload = serialize_payload(state)
+    except Exception:
+        logger.exception("Failed to save bot state")
+        return False
+    return write_core(path, payload, time.time())
 
 
 def load(state: BotState, path: Path) -> None:
@@ -259,8 +287,89 @@ def _deserialize_core(state: BotState, data: dict) -> None:
 # ── Audit Log ───────────────────────────────────────────────────────
 
 
-def save_audit(state: BotState, path: Path) -> None:
+def build_audit_rows(
+    entries: Iterable[AuditEntry],
+) -> list[tuple[str, int, float, str]]:
+    return [
+        (
+            entry.id,
+            entry.chat_id,
+            entry.created_at,
+            json.dumps(entry.__dict__, separators=(",", ":"), sort_keys=True),
+        )
+        for entry in entries
+    ]
+
+
+def write_audit(
+    path: Path,
+    rows: Sequence[tuple[str, int, float, str]],
+    *,
+    affected_chat_ids: Iterable[int] = (),
+    cleared_chat_ids: Iterable[int] = (),
+    active_chat_ids: set[int] | None = None,
+    max_per_chat: int = _AUDIT_MAX_PER_CHAT,
+) -> None:
     try:
+        cleared = set(cleared_chat_ids)
+        affected = {row[1] for row in rows} | set(affected_chat_ids)
+        with database.connect(path) as connection:
+            if cleared:
+                connection.executemany(
+                    "DELETE FROM audit_entries WHERE chat_id = ?",
+                    [(chat_id,) for chat_id in cleared],
+                )
+            if active_chat_ids is not None:
+                existing_chats = {
+                    int(row["chat_id"])
+                    for row in connection.execute(
+                        "SELECT DISTINCT chat_id FROM audit_entries"
+                    ).fetchall()
+                }
+                removed_chats = existing_chats - active_chat_ids
+                if removed_chats:
+                    connection.executemany(
+                        "DELETE FROM audit_entries WHERE chat_id = ?",
+                        [(chat_id,) for chat_id in removed_chats],
+                    )
+            if rows:
+                connection.executemany(
+                    """
+                    INSERT INTO audit_entries(id, chat_id, created_at, payload)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        chat_id = excluded.chat_id,
+                        created_at = excluded.created_at,
+                        payload = excluded.payload
+                    """,
+                    rows,
+                )
+            for chat_id in affected - cleared:
+                connection.execute(
+                    """
+                    DELETE FROM audit_entries
+                    WHERE chat_id = ? AND id NOT IN (
+                        SELECT id FROM audit_entries
+                        WHERE chat_id = ?
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT ?
+                    )
+                    """,
+                    (chat_id, chat_id, max_per_chat),
+                )
+    except Exception:
+        logger.exception("Failed to save audit log")
+
+
+def save_audit(
+    state: BotState,
+    path: Path,
+    *,
+    entries: Sequence[AuditEntry] | None = None,
+    cleared_chat_ids: Iterable[int] = (),
+    max_per_chat: int = _AUDIT_MAX_PER_CHAT,
+) -> None:
+    if entries is None and not cleared_chat_ids:
         rows = [
             (
                 entry.id,
@@ -268,20 +377,24 @@ def save_audit(state: BotState, path: Path) -> None:
                 entry.created_at,
                 json.dumps(entry.__dict__, separators=(",", ":"), sort_keys=True),
             )
-            for chat_id, entries in state.audit_log.items()
-            for entry in entries
+            for chat_id, chat_entries in state.audit_log.items()
+            for entry in chat_entries
         ]
-        with database.connect(path) as connection:
-            connection.execute("DELETE FROM audit_entries")
-            connection.executemany(
-                """
-                INSERT INTO audit_entries(id, chat_id, created_at, payload)
-                VALUES (?, ?, ?, ?)
-                """,
-                rows,
-            )
-    except Exception:
-        logger.exception("Failed to save audit log")
+        write_audit(
+            path,
+            rows,
+            affected_chat_ids=state.audit_log.keys(),
+            active_chat_ids=set(state.audit_log.keys()),
+            max_per_chat=max_per_chat,
+        )
+        return
+    rows = build_audit_rows(entries or ())
+    write_audit(
+        path,
+        rows,
+        cleared_chat_ids=cleared_chat_ids,
+        max_per_chat=max_per_chat,
+    )
 
 
 def load_audit(state: BotState, path: Path) -> None:
@@ -318,32 +431,99 @@ def _deserialize_audit_log(state: BotState, data: dict) -> None:
 # ── Magnet Cache ─────────────────────────────────────────────────────
 
 
-def save_magnets(state: BotState, path: Path) -> None:
+def build_magnet_rows(
+    items: Iterable[tuple[str, tuple[float, MagnetEntry]]],
+) -> list[tuple[str, float, str]]:
+    rows: list[tuple[str, float, str]] = []
+    for key, (cached_at, entry) in items:
+        payload = json.dumps(
+            {
+                "name": entry.name,
+                "magnet": entry.magnet,
+                "seeders": entry.seeders,
+                "leechers": entry.leechers,
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        rows.append((key, cached_at, payload))
+    return rows
+
+
+def write_magnets(
+    path: Path,
+    rows: Sequence[tuple[str, float, str]],
+    *,
+    removed_keys: Iterable[str] = (),
+    ttl_s: float = _MAGNET_CACHE_TTL_S,
+    max_entries: int = _MAGNET_CACHE_MAX,
+    now: float | None = None,
+) -> None:
     try:
-        rows = []
-        for key, (cached_at, entry) in state.magnet_cache.items():
-            payload = json.dumps(
-                {
-                    "name": entry.name,
-                    "magnet": entry.magnet,
-                    "seeders": entry.seeders,
-                    "leechers": entry.leechers,
-                },
-                separators=(",", ":"),
-                sort_keys=True,
-            )
-            rows.append((key, cached_at, payload))
+        current = time.time() if now is None else now
+        cutoff = current - ttl_s
+        to_delete = list(dict.fromkeys(removed_keys))
         with database.connect(path) as connection:
-            connection.execute("DELETE FROM magnet_cache")
-            connection.executemany(
+            if rows:
+                connection.executemany(
+                    """
+                    INSERT INTO magnet_cache(cache_key, cached_at, payload)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(cache_key) DO UPDATE SET
+                        cached_at = excluded.cached_at,
+                        payload = excluded.payload
+                    """,
+                    rows,
+                )
+            if to_delete:
+                connection.executemany(
+                    "DELETE FROM magnet_cache WHERE cache_key = ?",
+                    [(key,) for key in to_delete],
+                )
+            connection.execute(
+                "DELETE FROM magnet_cache WHERE cached_at < ?",
+                (cutoff,),
+            )
+            connection.execute(
                 """
-                INSERT INTO magnet_cache(cache_key, cached_at, payload)
-                VALUES (?, ?, ?)
+                DELETE FROM magnet_cache
+                WHERE cache_key NOT IN (
+                    SELECT cache_key FROM magnet_cache
+                    ORDER BY cached_at DESC, cache_key DESC
+                    LIMIT ?
+                )
                 """,
-                rows,
+                (max_entries,),
             )
     except Exception:
         logger.exception("Failed to save magnet cache")
+
+
+def save_magnets(
+    state: BotState,
+    path: Path,
+    *,
+    keys: Iterable[str] | None = None,
+    removed_keys: Iterable[str] = (),
+    ttl_s: float = _MAGNET_CACHE_TTL_S,
+    max_entries: int = _MAGNET_CACHE_MAX,
+) -> None:
+    if keys is None and not removed_keys:
+        items = list(state.magnet_cache.items())
+    else:
+        items = [
+            (key, state.magnet_cache[key])
+            for key in (keys or ())
+            if key in state.magnet_cache
+        ]
+    rows = build_magnet_rows(items)
+    write_magnets(
+        path,
+        rows,
+        removed_keys=removed_keys,
+        ttl_s=ttl_s,
+        max_entries=max_entries,
+    )
 
 
 def load_magnets(state: BotState, path: Path) -> None:
@@ -401,33 +581,79 @@ def _deserialize_magnet_cache(state: BotState, data: list) -> None:
 # ── Network Inventory ─────────────────────────────────────────────────
 
 
-def save_network_inventory(state: BotState, path: Path) -> None:
+def build_network_inventory_rows(
+    devices: Iterable[tuple[str, NetworkDeviceScan]],
+) -> list[tuple[str, str, float, str]]:
+    return [
+        (
+            ip,
+            record.scan_id,
+            record.scanned_at,
+            json.dumps(
+                _network_scan_to_dict(record),
+                separators=(",", ":"),
+                sort_keys=True,
+            ),
+        )
+        for ip, record in devices
+    ]
+
+
+def write_network_inventory(
+    path: Path,
+    rows: Sequence[tuple[str, str, float, str]],
+    summary_payload: str | None,
+    *,
+    affected_ips: Iterable[str] = (),
+    retention_days: float | None = None,
+    max_scans_per_device: int | None = None,
+    now: float | None = None,
+) -> None:
     try:
-        rows = [
-            (
-                ip,
-                record.scan_id,
-                record.scanned_at,
-                json.dumps(
-                    _network_scan_to_dict(record),
-                    separators=(",", ":"),
-                    sort_keys=True,
-                ),
-            )
-            for ip, records in state.network_inventory.items()
-            for record in records
-        ]
-        summary = state.network_inventory_last_summary
+        current = time.time() if now is None else now
+        ret_days = (
+            config.NETWORK_INVENTORY_RETENTION_DAYS
+            if retention_days is None
+            else retention_days
+        )
+        max_scans = (
+            config.NETWORK_INVENTORY_MAX_SCANS_PER_DEVICE
+            if max_scans_per_device is None
+            else max_scans_per_device
+        )
+        cutoff = current - max(0.0, ret_days) * 86400
+        keep_count = max(1, max_scans)
+        ips_to_prune = {row[0] for row in rows} | set(affected_ips)
         with database.connect(path) as connection:
-            connection.execute("DELETE FROM network_device_scans")
-            connection.executemany(
-                """
-                INSERT INTO network_device_scans(ip, scan_id, scanned_at, payload)
-                VALUES (?, ?, ?, ?)
-                """,
-                rows,
+            if rows:
+                connection.executemany(
+                    """
+                    INSERT INTO network_device_scans(ip, scan_id, scanned_at, payload)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(ip, scan_id) DO UPDATE SET
+                        scanned_at = excluded.scanned_at,
+                        payload = excluded.payload
+                    """,
+                    rows,
+                )
+            connection.execute(
+                "DELETE FROM network_device_scans WHERE scanned_at < ?",
+                (cutoff,),
             )
-            if summary is None:
+            for ip in ips_to_prune:
+                connection.execute(
+                    """
+                    DELETE FROM network_device_scans
+                    WHERE ip = ? AND scan_id NOT IN (
+                        SELECT scan_id FROM network_device_scans
+                        WHERE ip = ?
+                        ORDER BY scanned_at DESC, scan_id DESC
+                        LIMIT ?
+                    )
+                    """,
+                    (ip, ip, keep_count),
+                )
+            if summary_payload is None:
                 connection.execute("DELETE FROM network_inventory_summary")
             else:
                 connection.execute(
@@ -440,15 +666,45 @@ def save_network_inventory(state: BotState, path: Path) -> None:
                         payload = excluded.payload,
                         updated_at = excluded.updated_at
                     """,
-                    (
-                        json.dumps(
-                            summary.__dict__, separators=(",", ":"), sort_keys=True
-                        ),
-                        time.time(),
-                    ),
+                    (summary_payload, current),
                 )
     except Exception:
         logger.exception("Failed to save network inventory")
+
+
+def save_network_inventory(
+    state: BotState,
+    path: Path,
+    *,
+    devices: Sequence[NetworkDeviceScan] | None = None,
+    retention_days: float | None = None,
+    max_scans_per_device: int | None = None,
+) -> None:
+    if devices is None:
+        device_pairs = [
+            (ip, record)
+            for ip, records in state.network_inventory.items()
+            for record in records
+        ]
+        affected_ips = set(state.network_inventory.keys())
+    else:
+        device_pairs = [(record.ip, record) for record in devices]
+        affected_ips = {record.ip for record in devices}
+    rows = build_network_inventory_rows(device_pairs)
+    summary = state.network_inventory_last_summary
+    summary_payload = (
+        json.dumps(summary.__dict__, separators=(",", ":"), sort_keys=True)
+        if summary is not None
+        else None
+    )
+    write_network_inventory(
+        path,
+        rows,
+        summary_payload,
+        affected_ips=affected_ips,
+        retention_days=retention_days,
+        max_scans_per_device=max_scans_per_device,
+    )
 
 
 def load_network_inventory(state: BotState, path: Path) -> None:

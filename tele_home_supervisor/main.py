@@ -5,6 +5,7 @@ This module wires up the Application, registers handlers and runs polling.
 
 from __future__ import annotations
 
+import inspect
 import logging
 
 from telegram import BotCommand
@@ -106,6 +107,9 @@ async def _post_shutdown(app: Application) -> None:
     state: BotState = app.bot_data.get(BOT_STATE_KEY)  # type: ignore[assignment]
     if state is not None:
         await cancel_tasks(state)
+        flush = getattr(state, "flush_persistence", None)
+        if inspect.iscoroutinefunction(flush):
+            await flush()
         state.save(force=True)
     logger.info("Shutdown complete")
 

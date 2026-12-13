@@ -912,7 +912,7 @@ def _build_shutdown_ssh_command(
     resolved: _ResolvedShutdownRequest,
 ) -> tuple[list[str], dict[str, str] | None]:
     # Use a persisted known_hosts file in the data volume
-    known_hosts_path = "/app/data/ssh_known_hosts"
+    known_hosts_path = str(config.get_data_dir() / "ssh_known_hosts")
     base_cmd = [
         "-o",
         "StrictHostKeyChecking=accept-new",

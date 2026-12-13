@@ -139,6 +139,31 @@ class TestBotStateTorrentSubscriptions:
         state.torrent_completion_subscribers.add(123)
         assert state.torrent_completion_enabled(123) is True
 
+    def test_torrent_completion_subscription_persists(self, tmp_path) -> None:
+        db_path = tmp_path / "state.sqlite3"
+        state = BotState(_database_file=db_path)
+        assert state.set_torrent_completion_subscription(77, True) is True
+
+        reloaded = BotState(_database_file=db_path)
+        reloaded.load_state()
+        assert reloaded.torrent_completion_enabled(77) is True
+
+        state._last_save["state"] = 0.0
+        assert state.set_torrent_completion_subscription(77, False) is False
+
+        reloaded_after = BotState(_database_file=db_path)
+        reloaded_after.load_state()
+        assert reloaded_after.torrent_completion_enabled(77) is False
+
+    def test_data_dir_env_configures_state_paths(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = BotState()
+        assert state._database_file == tmp_path / "tele_home_supervisor.sqlite3"
+        assert state._state_file == tmp_path / "bot_state.json"
+        assert state._audit_file == tmp_path / "audit_log.json"
+        assert state._magnet_file == tmp_path / "magnet_cache.json"
+        assert state._network_inventory_file == tmp_path / "network_inventory.json"
+
 
 class TestBotStateNotificationMutes:
     """Tests for notification mute functionality."""

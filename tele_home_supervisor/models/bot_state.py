@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
 import secrets
 import time
 from collections import OrderedDict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .. import services
+from .. import config, services
 from . import persistence
 from .alerts import AlertRule, AlertState
 from .audit import AuditEntry
@@ -167,20 +169,39 @@ class BotState:
     # Heartbeat for container health checks
     last_heartbeat: float = field(default_factory=time.time)
 
-    _state_file: Path = field(default_factory=lambda: Path("/app/data/bot_state.json"))
-    _audit_file: Path = field(default_factory=lambda: Path("/app/data/audit_log.json"))
+    _state_file: Path = field(
+        default_factory=lambda: config.get_data_dir() / "bot_state.json"
+    )
+    _audit_file: Path = field(
+        default_factory=lambda: config.get_data_dir() / "audit_log.json"
+    )
     _magnet_file: Path = field(
-        default_factory=lambda: Path("/app/data/magnet_cache.json")
+        default_factory=lambda: config.get_data_dir() / "magnet_cache.json"
     )
     _network_inventory_file: Path = field(
-        default_factory=lambda: Path("/app/data/network_inventory.json")
+        default_factory=lambda: config.get_data_dir() / "network_inventory.json"
     )
     _database_file: Path = field(
-        default_factory=lambda: Path("/app/data/tele_home_supervisor.sqlite3")
+        default_factory=lambda: config.get_data_dir() / "tele_home_supervisor.sqlite3"
     )
     _debug_recorder: DebugRecorder | None = field(default=None, init=False, repr=False)
     _state_loaded: bool = field(default=False, init=False, repr=False)
     _last_save: dict[str, float] = field(default_factory=dict, init=False, repr=False)
+    _dirty_audit_entries: list[AuditEntry] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _cleared_audit_chats: set[int] = field(default_factory=set, init=False, repr=False)
+    _dirty_magnet_keys: set[str] = field(default_factory=set, init=False, repr=False)
+    _removed_magnet_keys: set[str] = field(default_factory=set, init=False, repr=False)
+    _dirty_network_devices: list[NetworkDeviceScan] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _network_retention_params: tuple[float, int] | None = field(
+        default=None, init=False, repr=False
+    )
+    _pending_io_futures: set[asyncio.Future[Any]] = field(
+        default_factory=set, init=False, repr=False
+    )
 
     async def refresh_containers(self) -> set[str]:
         """Refresh the cache of Docker container names."""
@@ -382,6 +403,8 @@ class BotState:
             name=name, magnet=magnet, seeders=seeders, leechers=leechers
         )
         self.magnet_cache[key] = (time.time(), entry)
+        self._dirty_magnet_keys.add(key)
+        self._removed_magnet_keys.discard(key)
         self._prune_magnets()
         self.save_magnets()
         return key
@@ -394,6 +417,8 @@ class BotState:
         ts, magnet_entry = entry
         if (time.time() - ts) > _MAGNET_CACHE_TTL_S:
             self.magnet_cache.pop(key, None)
+            self._dirty_magnet_keys.discard(key)
+            self._removed_magnet_keys.add(key)
             self.save_magnets()
             return None
         return magnet_entry
@@ -409,8 +434,12 @@ class BotState:
         ]
         for key in stale_keys:
             self.magnet_cache.pop(key, None)
+            self._dirty_magnet_keys.discard(key)
+            self._removed_magnet_keys.add(key)
         while len(self.magnet_cache) > _MAGNET_CACHE_MAX:
-            self.magnet_cache.popitem(last=False)
+            evicted_key, _ = self.magnet_cache.popitem(last=False)
+            self._dirty_magnet_keys.discard(evicted_key)
+            self._removed_magnet_keys.add(evicted_key)
 
     def set_torrent_completion_subscription(
         self, chat_id: int, enable: bool | None
@@ -419,9 +448,10 @@ class BotState:
             enable = chat_id not in self.torrent_completion_subscribers
         if enable:
             self.torrent_completion_subscribers.add(chat_id)
-            return True
-        self.torrent_completion_subscribers.discard(chat_id)
-        return False
+        else:
+            self.torrent_completion_subscribers.discard(chat_id)
+        self.save()
+        return enable
 
     def torrent_completion_enabled(self, chat_id: int) -> bool:
         return chat_id in self.torrent_completion_subscribers
@@ -536,6 +566,8 @@ class BotState:
             entry.chat_id, deque(maxlen=_AUDIT_MAX_PER_CHAT)
         )
         queue.append(entry)
+        self._cleared_audit_chats.discard(entry.chat_id)
+        self._dirty_audit_entries.append(entry)
         self.save_audit()
 
     def get_audit_entries(self, chat_id: int, limit: int) -> list[AuditEntry]:
@@ -547,6 +579,10 @@ class BotState:
 
     def clear_audit_entries(self, chat_id: int) -> None:
         self.audit_log.pop(chat_id, None)
+        self._dirty_audit_entries = [
+            entry for entry in self._dirty_audit_entries if entry.chat_id != chat_id
+        ]
+        self._cleared_audit_chats.add(chat_id)
         self.save_audit(force=True)
 
     def toggle_gameoffers_mute(self, chat_id: int) -> bool:
@@ -895,6 +931,8 @@ class BotState:
             retention_days=retention_days,
             max_scans_per_device=max_scans_per_device,
         )
+        self._dirty_network_devices.extend(devices)
+        self._network_retention_params = (retention_days, max_scans_per_device)
         self.save_network_inventory(force=True)
         return new_devices, missing_devices
 
@@ -968,39 +1006,191 @@ class BotState:
         persistence.load_network_inventory(self, self._database_file)
         self._state_loaded = True
 
+    def _on_persistence_done(self, future: asyncio.Future[Any]) -> None:
+        self._pending_io_futures.discard(future)
+        if future.cancelled():
+            return
+        exc = future.exception()
+        if exc is not None:
+            logger.error("Background SQLite write failed", exc_info=exc)
+
+    def _dispatch_persistence(self, fn: Callable[[], Any]) -> bool:
+        """Run *fn* on the SQLite worker thread when inside an event loop.
+
+        Returns ``True`` if scheduled asynchronously, ``False`` if run synchronously.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            fn()
+            return False
+        future = loop.run_in_executor(persistence.get_executor(), fn)
+        self._pending_io_futures.add(future)
+        future.add_done_callback(self._on_persistence_done)
+        return True
+
+    async def flush_persistence(self) -> None:
+        """Flush any throttled dirty changes and wait for in-flight SQLite writes."""
+        if self._dirty_audit_entries or self._cleared_audit_chats:
+            self.save_audit(force=True)
+        if self._dirty_magnet_keys or self._removed_magnet_keys:
+            self.save_magnets(force=True)
+        if self._dirty_network_devices:
+            self.save_network_inventory(force=True)
+        while self._pending_io_futures:
+            pending = list(self._pending_io_futures)
+            await asyncio.gather(*pending, return_exceptions=True)
+
     def save(self, force: bool = False) -> bool:
         """Save basic state to disk with throttling.
 
-        Returns ``True`` if saved (or skipped by throttle), ``False`` on write error.
+        Returns ``True`` if saved (or scheduled / skipped by throttle), ``False`` on write error.
         """
         if not force and (time.time() - self._last_save.get("state", 0) < 1.0):
             return True
-        saved = persistence.save(self, self._database_file)
-        if saved:
-            self._last_save["state"] = time.time()
-        return saved
+        if force:
+            saved = persistence.save(self, self._database_file)
+            if saved:
+                self._last_save["state"] = time.time()
+            return saved
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            saved = persistence.save(self, self._database_file)
+            if saved:
+                self._last_save["state"] = time.time()
+            return saved
+
+        try:
+            payload = persistence.serialize_payload(self)
+        except Exception:
+            logger.exception("Failed to save bot state")
+            return False
+        now = time.time()
+        self._last_save["state"] = now
+        db_path = self._database_file
+        future = loop.run_in_executor(
+            persistence.get_executor(),
+            lambda: persistence.write_core(db_path, payload, now),
+        )
+        self._pending_io_futures.add(future)
+        future.add_done_callback(self._on_persistence_done)
+        return True
 
     def save_audit(self, force: bool = False) -> None:
-        """Save audit log to disk with throttling."""
+        """Save audit log to disk with throttling and incremental upserts."""
         if not force and (time.time() - self._last_save.get("audit", 0) < 1.0):
             return
-        persistence.save_audit(self, self._database_file)
+        db_path = self._database_file
+        if self._dirty_audit_entries or self._cleared_audit_chats:
+            entries = list(self._dirty_audit_entries)
+            cleared = set(self._cleared_audit_chats)
+            self._dirty_audit_entries.clear()
+            self._cleared_audit_chats.clear()
+            rows = persistence.build_audit_rows(entries)
+            affected: set[int] = {entry.chat_id for entry in entries}
+            active: set[int] | None = None
+        else:
+            rows = [
+                (
+                    entry.id,
+                    chat_id,
+                    entry.created_at,
+                    json.dumps(entry.__dict__, separators=(",", ":"), sort_keys=True),
+                )
+                for chat_id, chat_entries in self.audit_log.items()
+                for entry in chat_entries
+            ]
+            cleared = set()
+            affected = set(self.audit_log.keys())
+            active = set(self.audit_log.keys())
         self._last_save["audit"] = time.time()
+        self._dispatch_persistence(
+            lambda: persistence.write_audit(
+                db_path,
+                rows,
+                affected_chat_ids=affected,
+                cleared_chat_ids=cleared,
+                active_chat_ids=active,
+                max_per_chat=_AUDIT_MAX_PER_CHAT,
+            )
+        )
 
     def save_magnets(self, force: bool = False) -> None:
-        """Save magnet cache to disk with throttling."""
+        """Save magnet cache to disk with throttling and incremental upserts."""
         if not force and (time.time() - self._last_save.get("magnets", 0) < 1.0):
             return
-        persistence.save_magnets(self, self._database_file)
-        self._last_save["magnets"] = time.time()
+        db_path = self._database_file
+        if self._dirty_magnet_keys or self._removed_magnet_keys:
+            keys = set(self._dirty_magnet_keys)
+            removed = set(self._removed_magnet_keys)
+            self._dirty_magnet_keys.clear()
+            self._removed_magnet_keys.clear()
+            items = [
+                (key, self.magnet_cache[key])
+                for key in keys
+                if key in self.magnet_cache
+            ]
+        else:
+            removed = set()
+            items = list(self.magnet_cache.items())
+        rows = persistence.build_magnet_rows(items)
+        now = time.time()
+        self._last_save["magnets"] = now
+        self._dispatch_persistence(
+            lambda: persistence.write_magnets(
+                db_path,
+                rows,
+                removed_keys=removed,
+                ttl_s=_MAGNET_CACHE_TTL_S,
+                max_entries=_MAGNET_CACHE_MAX,
+                now=now,
+            )
+        )
 
     def save_network_inventory(self, force: bool = False) -> None:
-        """Save network inventory to disk with throttling."""
+        """Save network inventory to disk with throttling and incremental upserts."""
         key = "network_inventory"
         if not force and (time.time() - self._last_save.get(key, 0) < 1.0):
             return
-        persistence.save_network_inventory(self, self._database_file)
-        self._last_save[key] = time.time()
+        db_path = self._database_file
+        if self._dirty_network_devices:
+            devices = list(self._dirty_network_devices)
+            self._dirty_network_devices.clear()
+            device_pairs = [(record.ip, record) for record in devices]
+            affected_ips = {record.ip for record in devices}
+        else:
+            device_pairs = [
+                (ip, record)
+                for ip, records in self.network_inventory.items()
+                for record in records
+            ]
+            affected_ips = set(self.network_inventory.keys())
+        retention_params = self._network_retention_params
+        self._network_retention_params = None
+        retention_days = retention_params[0] if retention_params is not None else None
+        max_scans = retention_params[1] if retention_params is not None else None
+        rows = persistence.build_network_inventory_rows(device_pairs)
+        summary = self.network_inventory_last_summary
+        summary_payload = (
+            json.dumps(summary.__dict__, separators=(",", ":"), sort_keys=True)
+            if summary is not None
+            else None
+        )
+        now = time.time()
+        self._last_save[key] = now
+        self._dispatch_persistence(
+            lambda: persistence.write_network_inventory(
+                db_path,
+                rows,
+                summary_payload,
+                affected_ips=affected_ips,
+                retention_days=retention_days,
+                max_scans_per_device=max_scans,
+                now=now,
+            )
+        )
 
     # Keep the old private name for compatibility
     _save_state = save

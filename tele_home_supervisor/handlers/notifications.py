@@ -22,8 +22,14 @@ from ..models.reddit_settings import (
     REDDIT_MODES,
     normalize_subreddit,
 )
-from ..state import BOT_STATE_KEY, BotState
-from .common import guard, tracked_reply_photo, tracked_reply_video, tracked_reply_voice
+from ..state import BotState
+from .common import (
+    get_state,
+    guard,
+    tracked_reply_photo,
+    tracked_reply_video,
+    tracked_reply_voice,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +41,7 @@ async def cmd_mute_gameoffers(
     if not await guard(update, context):
         return
 
-    state: BotState = context.application.bot_data.setdefault(BOT_STATE_KEY, BotState())
+    state: BotState = get_state(context.application)
     chat_id = update.effective_chat.id
 
     is_muted = state.toggle_gameoffers_mute(chat_id)
@@ -55,7 +61,7 @@ async def cmd_mute_hackernews(
     if not await guard(update, context):
         return
 
-    state: BotState = context.application.bot_data.setdefault(BOT_STATE_KEY, BotState())
+    state: BotState = get_state(context.application)
     chat_id = update.effective_chat.id
 
     is_muted = state.toggle_hackernews_mute(chat_id)
@@ -82,9 +88,7 @@ async def cmd_gameoffers_now(
         if image_url:
             try:
                 await msg.delete()
-                state: BotState = context.application.bot_data.setdefault(
-                    BOT_STATE_KEY, BotState()
-                )
+                state: BotState = get_state(context.application)
                 await tracked_reply_photo(
                     update.message,
                     state,
@@ -173,9 +177,7 @@ async def cmd_steamfree_now(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         message, image_urls = await scheduled_fetchers.fetch_steam_free_games(limit)
         if image_urls:
             await msg.delete()
-            state: BotState = context.application.bot_data.setdefault(
-                BOT_STATE_KEY, BotState()
-            )
+            state: BotState = get_state(context.application)
             await tracked_reply_photo(
                 update.message,
                 state,
@@ -205,9 +207,7 @@ async def cmd_epicgames_now(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         if image_urls:
             try:
                 await msg.delete()
-                state: BotState = context.application.bot_data.setdefault(
-                    BOT_STATE_KEY, BotState()
-                )
+                state: BotState = get_state(context.application)
                 await tracked_reply_photo(
                     update.message,
                     state,
@@ -258,9 +258,7 @@ async def cmd_gogfree_now(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
         # Send as photo with caption if image available, otherwise text
         if image_urls:
-            state: BotState = context.application.bot_data.setdefault(
-                BOT_STATE_KEY, BotState()
-            )
+            state: BotState = get_state(context.application)
             await tracked_reply_photo(
                 update.message,
                 state,
@@ -295,9 +293,7 @@ async def cmd_humblefree_now(
 
         # Send as photo with caption if image available, otherwise text
         if image_urls:
-            state: BotState = context.application.bot_data.setdefault(
-                BOT_STATE_KEY, BotState()
-            )
+            state: BotState = get_state(context.application)
             await tracked_reply_photo(
                 update.message,
                 state,
@@ -436,7 +432,7 @@ async def cmd_intel_settings(
     if not await guard(update, context):
         return
 
-    state: BotState = context.application.bot_data.setdefault(BOT_STATE_KEY, BotState())
+    state: BotState = get_state(context.application)
     chat_id = update.effective_chat.id
 
     msg, reply_markup = build_intel_settings_view(chat_id, state)
@@ -450,7 +446,7 @@ async def cmd_tts_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not await guard(update, context):
         return
 
-    state: BotState = context.application.bot_data.setdefault(BOT_STATE_KEY, BotState())
+    state: BotState = get_state(context.application)
     chat_id = update.effective_chat.id
 
     msg, reply_markup = build_tts_settings_view(chat_id, state)
@@ -471,7 +467,7 @@ async def cb_intel_toggle(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     chat_id = update.effective_chat.id
-    state: BotState = context.application.bot_data.setdefault(BOT_STATE_KEY, BotState())
+    state: BotState = get_state(context.application)
 
     view_mode = "intel"
 
@@ -532,9 +528,7 @@ async def cmd_intel_briefing(
 
     try:
         chat_id = update.effective_chat.id
-        state: BotState = context.application.bot_data.setdefault(
-            BOT_STATE_KEY, BotState()
-        )
+        state: BotState = get_state(context.application)
 
         result = await intel.build_intel_briefing(chat_id, state)
         await msg.edit_text(
@@ -609,7 +603,7 @@ async def cmd_reddit_settings(
     if not await guard(update, context):
         return
 
-    state: BotState = context.application.bot_data.setdefault(BOT_STATE_KEY, BotState())
+    state: BotState = get_state(context.application)
     chat_id = update.effective_chat.id
     args = context.args
     error: str | None = None
@@ -696,9 +690,7 @@ async def _fetch_and_deliver_reddit_post(
     try:
         post = await reddit_briefing.fetch_reddit_post(subreddit, mode)
         caption = reddit_briefing.format_reddit_post(post)
-        state: BotState = context.application.bot_data.setdefault(
-            BOT_STATE_KEY, BotState()
-        )
+        state: BotState = get_state(context.application)
         media_kind = reddit_briefing.reddit_post_media_kind(post)
         if media_kind == "photo":
             try:

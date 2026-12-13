@@ -93,3 +93,22 @@ async def test_check_release_watches_disables_only_after_send(
     triggered = await background.check_release_watches(failed_context.application)
     assert triggered == 0
     assert failed_watch.enabled is True
+
+
+@pytest.mark.asyncio
+async def test_releasewatch_loads_persisted_state_via_get_state(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(release_watches, "guard_sensitive", allow_sensitive)
+
+    seed = BotState()
+    watch = seed.add_release_watch(7, "game", "Hollow Knight Silksong")
+    assert watch is not None
+
+    # Fresh application with empty bot_data should load persisted watches via get_state()
+    context = DummyContext(args=[])
+    update = DummyUpdate(chat_id=7, user_id=7)
+    await release_watches.cmd_releasewatch(update, context)
+
+    assert "Hollow Knight Silksong" in update.message.replies[-1]

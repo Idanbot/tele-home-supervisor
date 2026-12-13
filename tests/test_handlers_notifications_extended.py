@@ -6,7 +6,7 @@ import pytest
 from conftest import DummyContext, DummyUpdate
 
 from tele_home_supervisor.handlers import notifications
-from tele_home_supervisor.models.bot_state import BotState
+from tele_home_supervisor.models.bot_state import BOT_STATE_KEY, BotState
 
 
 async def allow_guard(update, context):
@@ -159,7 +159,7 @@ async def test_reddit_settings_commands(monkeypatch, tmp_path):
     state = notifications.BotState()
     state._state_file = tmp_path / "state.json"
     state._database_file = tmp_path / "state.sqlite3"
-    context.application.bot_data[notifications.BOT_STATE_KEY] = state
+    context.application.bot_data[BOT_STATE_KEY] = state
 
     await notifications.cmd_reddit_settings(update, context)
     context.args = ["count", "5"]
@@ -205,3 +205,23 @@ async def test_cmd_tts_settings_and_callback(monkeypatch):
     await notifications.cb_intel_toggle(update, context)
     query.answer.assert_awaited_once()
     assert query.edit_message_text.awaited or query.edit_message_reply_markup.awaited
+
+
+@pytest.mark.asyncio
+async def test_notifications_handler_loads_persisted_state_via_get_state(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(notifications, "guard", allow_guard)
+
+    seed = BotState()
+    seed.gameoffers_muted.add(55)
+    seed.save(force=True)
+
+    # Fresh application with empty bot_data must load muted state via get_state()
+    context = DummyContext()
+    update = DummyUpdate(chat_id=55, user_id=55)
+    await notifications.cmd_mute_gameoffers(update, context)
+
+    # Toggling an already-muted chat should re-enable notifications
+    assert "enabled" in update.message.replies[-1]

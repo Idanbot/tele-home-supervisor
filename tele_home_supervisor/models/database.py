@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA_VERSION = 3
+
+_MIGRATED_LOCK = threading.Lock()
+_MIGRATED_PATHS: dict[Path, tuple[int, int]] = {}
 
 _MIGRATIONS: dict[int, tuple[str, ...]] = {
     3: (
@@ -86,53 +90,106 @@ _MIGRATIONS: dict[int, tuple[str, ...]] = {
 }
 
 
-def _open(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def reset_migration_cache() -> None:
+    """Clear the in-process cache of migrated database paths."""
+    with _MIGRATED_LOCK:
+        _MIGRATED_PATHS.clear()
+
+
+def _path_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _open(path: Path, *, initialize: bool = True) -> sqlite3.Connection:
+    if initialize:
+        path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=10.0)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 10000")
-    connection.execute("PRAGMA journal_mode = WAL")
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    if initialize:
+        connection.execute("PRAGMA journal_mode = WAL")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     return connection
+
+
+def _migrate_connection(connection: sqlite3.Connection) -> int:
+    current = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    if current > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema {current} is newer than supported {SCHEMA_VERSION}"
+        )
+
+    for target in range(current + 1, SCHEMA_VERSION + 1):
+        statements = _MIGRATIONS.get(target)
+        if not statements:
+            raise RuntimeError(f"Missing database migration {target}")
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            for statement in statements:
+                connection.execute(statement)
+            connection.execute(f"PRAGMA user_version = {target}")
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return SCHEMA_VERSION
 
 
 def migrate(path: Path) -> int:
     """Apply pending schema migrations and return the resulting version."""
-    connection = _open(path)
-    try:
-        current = int(connection.execute("PRAGMA user_version").fetchone()[0])
-        if current > SCHEMA_VERSION:
-            raise RuntimeError(
-                f"Database schema {current} is newer than supported {SCHEMA_VERSION}"
-            )
+    resolved = path.resolve()
+    with _MIGRATED_LOCK:
+        connection = _open(path, initialize=True)
+        try:
+            version = _migrate_connection(connection)
+        finally:
+            connection.close()
+        identity = _path_identity(resolved)
+        if identity is not None:
+            _MIGRATED_PATHS[resolved] = identity
+        return version
 
-        for target in range(current + 1, SCHEMA_VERSION + 1):
-            statements = _MIGRATIONS.get(target)
-            if not statements:
-                raise RuntimeError(f"Missing database migration {target}")
-            try:
-                connection.execute("BEGIN IMMEDIATE")
-                for statement in statements:
-                    connection.execute(statement)
-                connection.execute(f"PRAGMA user_version = {target}")
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
-        return SCHEMA_VERSION
-    finally:
-        connection.close()
+
+def _open_migrated(path: Path) -> sqlite3.Connection:
+    resolved = path.resolve()
+    identity = _path_identity(resolved)
+    if identity is not None:
+        with _MIGRATED_LOCK:
+            if _MIGRATED_PATHS.get(resolved) == identity:
+                already_migrated = True
+            else:
+                already_migrated = False
+        if already_migrated:
+            return _open(path, initialize=False)
+
+    with _MIGRATED_LOCK:
+        identity = _path_identity(resolved)
+        if identity is not None and _MIGRATED_PATHS.get(resolved) == identity:
+            return _open(path, initialize=False)
+        connection = _open(path, initialize=True)
+        try:
+            _migrate_connection(connection)
+            identity = _path_identity(resolved)
+            if identity is not None:
+                _MIGRATED_PATHS[resolved] = identity
+        except Exception:
+            connection.close()
+            raise
+        return connection
 
 
 @contextmanager
 def connect(path: Path) -> Iterator[sqlite3.Connection]:
     """Open a migrated SQLite connection with transaction handling."""
-    migrate(path)
-    connection = _open(path)
+    connection = _open_migrated(path)
     try:
         yield connection
         connection.commit()

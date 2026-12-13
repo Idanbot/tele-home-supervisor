@@ -68,3 +68,6 @@ class Settings:
     # Cloudflare / Orange Echo
     ORANGE_ECHO_BASE_URL: str
     ORANGE_ECHO_API_KEY: str
+
+    # Storage
+    DATA_DIR: str = "/app/data"

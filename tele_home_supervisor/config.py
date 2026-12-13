@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from functools import lru_cache
+from pathlib import Path
 
 from .models.managed_host import ManagedHost
 from .models.settings import Settings
@@ -301,6 +302,8 @@ def get_settings() -> Settings:
     ).rstrip("/")
     orange_echo_api_key = os.environ.get("ORANGE_ECHO_API_KEY", "")
 
+    data_dir = (os.environ.get("DATA_DIR") or "/app/data").strip() or "/app/data"
+
     return Settings(
         BOT_TOKEN=token,
         OWNER_ID=owner_id,
@@ -357,6 +360,7 @@ def get_settings() -> Settings:
         TPB_REFERER=tpb_referer,
         ORANGE_ECHO_BASE_URL=orange_echo_base_url,
         ORANGE_ECHO_API_KEY=orange_echo_api_key,
+        DATA_DIR=data_dir,
     )
 
 
@@ -417,6 +421,14 @@ def default_managed_host() -> ManagedHost | None:
     return None
 
 
+def get_data_dir() -> Path:
+    """Return the configured data directory (defaults to /app/data)."""
+    raw = (os.environ.get("DATA_DIR") or "").strip()
+    if raw:
+        return Path(raw)
+    return Path(get_settings().DATA_DIR)
+
+
 # Support legacy module-level attribute access by proxying to get_settings()
 class _SettingsProxy:
     def __getattr__(self, name):
@@ -464,3 +476,4 @@ NETWORK_INVENTORY_SCAN_TIMEOUT_S = settings.NETWORK_INVENTORY_SCAN_TIMEOUT_S
 NETWORK_INVENTORY_NMAP_ARGS = settings.NETWORK_INVENTORY_NMAP_ARGS
 ORANGE_ECHO_BASE_URL = settings.ORANGE_ECHO_BASE_URL
 ORANGE_ECHO_API_KEY = settings.ORANGE_ECHO_API_KEY
+DATA_DIR = settings.DATA_DIR
