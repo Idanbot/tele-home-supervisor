@@ -36,6 +36,8 @@ def test_settings_defaults():
         assert settings.NETWORK_INVENTORY_SCAN_TIMEOUT_S == 300
         assert settings.NETWORK_INVENTORY_NMAP_ARGS == ["-T3", "-F", "--open"]
         assert settings.DATA_DIR == "/app/data"
+        assert settings.DOCKER_LOG_MAX_LINES == 5000
+        assert settings.DOCKER_LOG_MAX_BYTES == 5 * 1024 * 1024
 
 
 def test_settings_custom():
@@ -75,6 +77,8 @@ def test_settings_custom():
         "NETWORK_INVENTORY_SCAN_TIMEOUT_S": "60",
         "NETWORK_INVENTORY_NMAP_ARGS": "-sn,-n",
         "DATA_DIR": "/var/lib/telebot",
+        "DOCKER_LOG_MAX_LINES": "2000",
+        "DOCKER_LOG_MAX_BYTES": "1048576",
     }
     with mock.patch.dict(os.environ, env, clear=True):
         settings = config._read_settings()
@@ -116,6 +120,8 @@ def test_settings_custom():
         assert settings.NETWORK_INVENTORY_SCAN_TIMEOUT_S == 60
         assert settings.NETWORK_INVENTORY_NMAP_ARGS == ["-sn", "-n"]
         assert settings.DATA_DIR == "/var/lib/telebot"
+        assert settings.DOCKER_LOG_MAX_LINES == 2000
+        assert settings.DOCKER_LOG_MAX_BYTES == 1048576
 
 
 def test_settings_custom_with_quoted_managed_hosts_json():

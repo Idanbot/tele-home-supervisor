@@ -71,3 +71,7 @@ class Settings:
 
     # Storage
     DATA_DIR: str = "/app/data"
+
+    # Docker logs
+    DOCKER_LOG_MAX_LINES: int = 5000
+    DOCKER_LOG_MAX_BYTES: int = 5 * 1024 * 1024

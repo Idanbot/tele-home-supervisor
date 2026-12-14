@@ -46,15 +46,21 @@ async def run_cmd(
             )
             return (
                 process.returncode or 0,
-                stdout.decode().strip(),
-                stderr.decode().strip(),
+                stdout.decode(errors="replace").strip(),
+                stderr.decode(errors="replace").strip(),
             )
         except TimeoutError:
             try:
                 process.kill()
             except ProcessLookupError:
                 pass
-            logger.warning("Command timed out after %ds: %s", timeout, " ".join(cmd))
+            await process.wait()
+            logger.warning(
+                "Command timed out after %ds: %s (argc=%d)",
+                timeout,
+                cmd[0] if cmd else "<empty>",
+                len(cmd),
+            )
             return 124, "", "timeout"
     except FileNotFoundError:
         logger.debug("Command not found: %s", cmd[0] if cmd else "")

@@ -7,6 +7,7 @@ Presentation logic is handled by the view layer.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import os
 import platform
@@ -18,9 +19,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypedDict
 
 import docker
+import httpx
 import psutil
 
-from . import cli
+from . import cli, config
 
 if TYPE_CHECKING:
     from docker.client import DockerClient  # type: ignore
@@ -82,29 +84,44 @@ def fmt_bytes(n: int) -> str:
     return f"{f:.1f} {units[i]}"
 
 
+_WAN_IP_URLS = (
+    "https://checkip.amazonaws.com",
+    "https://ipinfo.io/ip",
+    "https://ifconfig.me",
+)
+DEFAULT_DOCKER_LOG_MAX_LINES = 5000
+DEFAULT_DOCKER_LOG_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _probe_primary_ip() -> str | None:
+    """Determine the primary outbound LAN IPv4 address via a UDP route probe."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("1.1.1.1", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return str(ip)
+    except OSError:
+        logger.debug("primary ip via UDP socket probe failed", exc_info=True)
+    return None
+
+
 async def get_primary_ip() -> str:
     """Get the primary LAN IP address of this host.
 
-    First attempts to use `ip route` command, then falls back to psutil
-    to find the first non-loopback IPv4 address.
+    First attempts a non-transmitting UDP socket route probe to 1.1.1.1,
+    then falls back to psutil to find the first non-loopback IPv4 address.
 
     Returns:
         IP address string, or "unknown" if not found
-
-    Note:
-        Prefers the IP used for routing to 1.1.1.1 to ensure we get
-        the primary outbound interface.
     """
-    rc, out, err = await cli.run_cmd(
-        ["bash", "-lc", "ip route get 1.1.1.1 | awk '{print $7; exit}'"], timeout=2
-    )
-    out = out.strip()
-    if rc == 0 and out:
-        return out
+    probed = await asyncio.to_thread(_probe_primary_ip)
+    if probed:
+        return probed
 
     try:
 
-        def _get_ip():
+        def _get_ip() -> str:
             for _iface, addrs in psutil.net_if_addrs().items():
                 for a in addrs:
                     if a.family == socket.AF_INET and not a.address.startswith("127."):
@@ -118,7 +135,7 @@ async def get_primary_ip() -> str:
 
 
 async def get_wan_ip() -> str:
-    """Get the public WAN IP address using external services.
+    """Get the public WAN IP address using external services over async httpx.
 
     Tries multiple services in sequence:
     1. AWS checkip
@@ -127,21 +144,22 @@ async def get_wan_ip() -> str:
 
     Returns:
         Public IP address string, or "n/a" if all services fail
-
-    Note:
-        Has a 5-second timeout to avoid blocking on network issues.
     """
-    rc, out, err = await cli.run_cmd(
-        [
-            "bash",
-            "-lc",
-            "curl -fsS https://checkip.amazonaws.com || curl -fsS https://ipinfo.io/ip || curl -fsS https://ifconfig.me",
-        ],
-        timeout=5,
-    )
-    out = out.strip()
-    if rc == 0 and out:
-        return out
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as http:
+            for url in _WAN_IP_URLS:
+                try:
+                    response = await http.get(url)
+                    response.raise_for_status()
+                    candidate = response.text.strip()
+                    if candidate:
+                        ipaddress.ip_address(candidate)
+                        return candidate
+                except httpx.HTTPError, ValueError:
+                    logger.debug("WAN IP lookup failed for %s", url, exc_info=True)
+                    continue
+    except Exception:
+        logger.debug("WAN IP lookup failed", exc_info=True)
     return "n/a"
 
 
@@ -483,31 +501,81 @@ async def get_container_logs(container_name: str, lines: int = 50) -> str:
     return await asyncio.to_thread(_fetch)
 
 
-async def get_container_logs_full(container_name: str, since: int | None = None) -> str:
-    """Return full raw log string from a Docker container.
+async def get_container_logs_full(
+    container_name: str,
+    since: int | None = None,
+    *,
+    max_lines: int | None = None,
+    max_bytes: int | None = None,
+) -> str:
+    """Return bounded raw log string from a Docker container.
 
     Args:
         container_name: Name or ID of the container.
         since: Optional Unix timestamp (seconds) to filter logs from.
+        max_lines: Maximum number of trailing lines to keep (defaults to
+            ``DOCKER_LOG_MAX_LINES``). Pass ``0`` to disable the line cap.
+        max_bytes: Maximum number of trailing bytes to keep (defaults to
+            ``DOCKER_LOG_MAX_BYTES``). Pass ``0`` to disable the byte cap.
     """
+    settings = config.get_settings()
+    line_cap = settings.DOCKER_LOG_MAX_LINES if max_lines is None else max_lines
+    byte_cap = settings.DOCKER_LOG_MAX_BYTES if max_bytes is None else max_bytes
 
     def _decode(raw: object) -> str:
         if isinstance(raw, bytes):
             return raw.decode(errors="replace")
         return str(raw)
 
-    def _fetch():
+    def _fetch() -> str:
         try:
             container = _get_docker_client().containers.get(container_name)
         except Exception as e:
             return f"Error: {e}"
 
         try:
-            raw = container.logs(stdout=True, stderr=True, since=since)
-            return _decode(raw).strip()
+            log_kwargs: dict[str, Any] = {
+                "stdout": True,
+                "stderr": True,
+                "since": since,
+            }
+            if line_cap > 0:
+                log_kwargs["tail"] = line_cap + 1
+            raw = container.logs(**log_kwargs)
         except Exception as e:
             logger.exception("Unexpected error getting container logs")
             return f"Unexpected error: {e}"
+
+        raw_bytes = raw if isinstance(raw, bytes) else _decode(raw).encode("utf-8")
+        truncated_lines = False
+        truncated_bytes = False
+
+        if byte_cap > 0 and len(raw_bytes) > byte_cap:
+            truncated_bytes = True
+            cut_index = len(raw_bytes) - byte_cap
+            sliced = raw_bytes[cut_index:]
+            if cut_index > 0 and raw_bytes[cut_index - 1 : cut_index] != b"\n":
+                nl = sliced.find(b"\n")
+                if nl != -1 and nl + 1 < len(sliced):
+                    sliced = sliced[nl + 1 :]
+            raw_bytes = sliced
+
+        text = raw_bytes.decode(errors="replace").strip()
+        if line_cap > 0 and text:
+            lines = text.splitlines()
+            if len(lines) > line_cap:
+                truncated_lines = True
+                text = "\n".join(lines[-line_cap:])
+
+        if truncated_lines or truncated_bytes:
+            limits: list[str] = []
+            if truncated_lines:
+                limits.append(f"last {line_cap} lines")
+            if truncated_bytes:
+                limits.append(f"max {fmt_bytes(byte_cap)}")
+            notice = f"[... logs truncated to {', '.join(limits)} ...]"
+            return f"{notice}\n{text}" if text else notice
+        return text
 
     return await asyncio.to_thread(_fetch)
 

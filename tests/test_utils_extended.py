@@ -12,11 +12,7 @@ from tele_home_supervisor import utils
 
 @pytest.mark.asyncio
 async def test_get_primary_ip_falls_back_to_psutil(monkeypatch):
-    monkeypatch.setattr(
-        utils.cli,
-        "run_cmd",
-        AsyncMock(return_value=(1, "", "no route")),
-    )
+    monkeypatch.setattr(utils, "_probe_primary_ip", lambda: None)
     monkeypatch.setattr(
         utils.psutil,
         "net_if_addrs",
@@ -128,6 +124,29 @@ async def test_container_helpers_with_fake_client():
         )
         assert await utils.healthcheck_container("app") == "Health: healthy"
         assert await utils.get_container_inspect("app") == container.attrs
+
+
+@pytest.mark.asyncio
+async def test_get_container_logs_full_enforces_line_and_byte_caps():
+    container = Mock()
+    container.logs.return_value = b"line1\nline2\nline3\nline4\nline5\n"
+    fake_client = Mock()
+    fake_client.containers.get.return_value = container
+
+    with patch("tele_home_supervisor.utils.client", fake_client):
+        capped_lines = await utils.get_container_logs_full(
+            "app", since=10, max_lines=3, max_bytes=1024
+        )
+        assert capped_lines.startswith("[... logs truncated to last 3 lines ...]\n")
+        assert capped_lines.splitlines()[1:] == ["line3", "line4", "line5"]
+        container.logs.assert_called_with(stdout=True, stderr=True, since=10, tail=4)
+
+        capped_bytes = await utils.get_container_logs_full(
+            "app", max_lines=100, max_bytes=14
+        )
+        assert capped_bytes.startswith("[... logs truncated to max 14.0 B ...]\n")
+        assert "line5" in capped_bytes
+        assert "line1" not in capped_bytes
 
 
 @pytest.mark.asyncio

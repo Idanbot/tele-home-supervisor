@@ -70,8 +70,16 @@ async def get_container_logs(container_name: str, lines: int = 50) -> str:
     return await utils.get_container_logs(container_name, lines)
 
 
-async def get_container_logs_full(container_name: str, since: int | None = None) -> str:
-    return await utils.get_container_logs_full(container_name, since=since)
+async def get_container_logs_full(
+    container_name: str,
+    since: int | None = None,
+    *,
+    max_lines: int | None = None,
+    max_bytes: int | None = None,
+) -> str:
+    return await utils.get_container_logs_full(
+        container_name, since=since, max_lines=max_lines, max_bytes=max_bytes
+    )
 
 
 async def healthcheck_container(container_name: str) -> str:
