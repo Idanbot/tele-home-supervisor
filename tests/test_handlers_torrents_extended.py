@@ -192,10 +192,7 @@ def test_piratebay_keyboard_and_format_helpers():
 @pytest.mark.asyncio
 async def test_pbprovider_and_pbtoggle_with_real_provider_status(monkeypatch):
     monkeypatch.setattr(torrents, "guard_sensitive", allow_guard)
-    monkeypatch.setattr(torrents.torrentsources, "_disabled_providers", set())
-    monkeypatch.setattr(torrents.torrentsources, "_forced_provider", None)
-    monkeypatch.setattr(torrents.torrentsources, "_provider_failures", {})
-    monkeypatch.setattr(torrents.torrentsources, "_last_used_provider", None)
+    torrents.torrentsources.get_runtime_state().reset()
 
     update = DummyUpdate(chat_id=1, user_id=1)
     await torrents.cmd_pbprovider(update, DummyContext(args=[]))

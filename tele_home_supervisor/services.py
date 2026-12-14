@@ -8,40 +8,38 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import OrderedDict
 from typing import Any
 
 from . import piratebay, protondb, tmdb, utils
 from . import torrent as torrent_mod
+from .models.runtime_state import get_runtime_state
 
-# Simple in-memory cache for Steam search results
-_STEAM_SEARCH_CACHE: OrderedDict[str, tuple[float, list[protondb.SteamGame]]] = (
-    OrderedDict()
-)
 _STEAM_SEARCH_CACHE_TTL = 300  # 5 minutes
 _STEAM_SEARCH_CACHE_MAX = 50
 
 
 def _get_cached_steam_search(query: str) -> list[protondb.SteamGame] | None:
     """Get cached Steam search result if still valid."""
+    cache = get_runtime_state().steam_search_cache
     query_lower = query.lower().strip()
-    entry = _STEAM_SEARCH_CACHE.get(query_lower)
+    entry = cache.get(query_lower)
     if not entry:
         return None
     ts, results = entry
     if time.monotonic() - ts > _STEAM_SEARCH_CACHE_TTL:
-        _STEAM_SEARCH_CACHE.pop(query_lower, None)
+        cache.pop(query_lower, None)
         return None
     return results
 
 
 def _cache_steam_search(query: str, results: list[protondb.SteamGame]) -> None:
     """Cache Steam search result."""
+    cache = get_runtime_state().steam_search_cache
     query_lower = query.lower().strip()
-    _STEAM_SEARCH_CACHE[query_lower] = (time.monotonic(), results)
+    cache[query_lower] = (time.monotonic(), results)
     # Prune old entries
-    while len(_STEAM_SEARCH_CACHE) > _STEAM_SEARCH_CACHE_MAX:
-        _STEAM_SEARCH_CACHE.popitem(last=False)
+    while len(cache) > _STEAM_SEARCH_CACHE_MAX:
+        cache.popitem(last=False)
 
 
 async def host_health(

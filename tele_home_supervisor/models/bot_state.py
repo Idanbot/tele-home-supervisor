@@ -33,6 +33,7 @@ from .reddit_settings import (
     normalize_subreddit,
 )
 from .release_watch import VIDEO_QUALITIES, WATCH_KINDS, ReleaseWatch
+from .runtime_state import RuntimeState, set_runtime_state
 from .tmdb_cache import TmdbCacheEntry
 
 logger = logging.getLogger(__name__)
@@ -168,6 +169,9 @@ class BotState:
 
     # Heartbeat for container health checks
     last_heartbeat: float = field(default_factory=time.time)
+
+    # Application-scoped runtime caches and provider overrides
+    runtime: RuntimeState = field(default_factory=RuntimeState, repr=False)
 
     _state_file: Path = field(
         default_factory=lambda: config.get_data_dir() / "bot_state.json"
@@ -1368,6 +1372,10 @@ class BotState:
             self.reminders = [r for r in self.reminders if r["target_time"] > now]
             self.save()
         return due
+
+    def bind_runtime(self) -> None:
+        """Bind this BotState's RuntimeState as the active application container."""
+        set_runtime_state(self.runtime)
 
     def update_heartbeat(self) -> None:
         self.last_heartbeat = time.time()

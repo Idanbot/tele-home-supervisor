@@ -22,6 +22,9 @@ from urllib.parse import quote, unquote
 
 import httpx
 
+from . import clients
+from .models.runtime_state import get_runtime_state
+
 try:
     import cloudscraper
 
@@ -36,27 +39,9 @@ logger = logging.getLogger(__name__)
 _SEARCH_CACHE_TTL_S = 300  # 5 minutes
 _SEARCH_CACHE_MAX = 50
 
-# Cache: query -> (timestamp, results)
-_search_cache: OrderedDict[str, tuple[float, list[TorrentResult]]] = OrderedDict()
-_top_cache: OrderedDict[str, tuple[float, list[TorrentResult]]] = OrderedDict()
-
-# Provider state management
-_forced_provider: str | None = None  # Force a specific provider (by name)
-_disabled_providers: set[str] = set()  # Disabled provider names
-_last_used_provider: str | None = None  # Track which provider was used last
-_provider_failures: dict[str, str] = {}  # Track last failure message per provider
-
-_CLIENT: httpx.AsyncClient | None = None
-
 
 def _get_client() -> httpx.AsyncClient:
-    global _CLIENT
-    if _CLIENT is None:
-        _CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(15.0),
-            transport=httpx.AsyncHTTPTransport(retries=2),
-        )
-    return _CLIENT
+    return clients.get_http_client()
 
 
 def _cache_get(
@@ -95,44 +80,49 @@ def _cache_set(
 # Provider management functions
 def get_last_used_provider() -> str | None:
     """Get the name of the last provider that returned results."""
-    return _last_used_provider
+    return get_runtime_state().last_used_provider
+
+
+def set_last_used_provider(name: str | None) -> None:
+    """Record the name of the last provider that returned results."""
+    get_runtime_state().last_used_provider = name
 
 
 def get_forced_provider() -> str | None:
     """Get the currently forced provider name, or None if auto."""
-    return _forced_provider
+    return get_runtime_state().forced_provider
 
 
 def set_forced_provider(name: str | None) -> bool:
     """Set forced provider by name. Returns True if valid provider found."""
-    global _forced_provider
+    runtime = get_runtime_state()
     if name is None:
-        _forced_provider = None
+        runtime.forced_provider = None
         return True
     name_lower = name.lower()
     for source in SOURCES:
         if source.name.lower() == name_lower:
-            _forced_provider = source.name
+            runtime.forced_provider = source.name
             return True
     return False
 
 
 def get_disabled_providers() -> set[str]:
     """Get set of disabled provider names."""
-    return _disabled_providers.copy()
+    return get_runtime_state().disabled_providers.copy()
 
 
 def toggle_provider(name: str) -> tuple[bool, bool]:
     """Toggle a provider on/off. Returns (found, now_enabled)."""
-    global _disabled_providers
+    disabled = get_runtime_state().disabled_providers
     name_lower = name.lower()
     for source in SOURCES:
         if source.name.lower() == name_lower:
-            if source.name in _disabled_providers:
-                _disabled_providers.discard(source.name)
+            if source.name in disabled:
+                disabled.discard(source.name)
                 return True, True
             else:
-                _disabled_providers.add(source.name)
+                disabled.add(source.name)
                 return True, False
     return False, False
 
@@ -150,13 +140,14 @@ class ProviderStatus(TypedDict):
 
 def get_provider_status() -> list[ProviderStatus]:
     """Get status of all providers."""
+    runtime = get_runtime_state()
     result: list[ProviderStatus] = []
     for source in SOURCES:
         # Check if the source is actually available (e.g., cloudscraper)
         is_available = source.enabled
-        is_disabled = source.name in _disabled_providers
-        is_forced = _forced_provider == source.name
-        last_failure = _provider_failures.get(source.name)
+        is_disabled = source.name in runtime.disabled_providers
+        is_forced = runtime.forced_provider == source.name
+        last_failure = runtime.provider_failures.get(source.name)
         result.append(
             {
                 "name": source.name,
@@ -814,61 +805,63 @@ SOURCES: list[TorrentSource] = [
 
 
 def get_enabled_sources() -> list[TorrentSource]:
-    global _forced_provider
-    if _forced_provider:
+    runtime = get_runtime_state()
+    if runtime.forced_provider:
         for source in SOURCES:
-            if source.name == _forced_provider:
-                if source.enabled and source.name not in _disabled_providers:
+            if source.name == runtime.forced_provider:
+                if source.enabled and source.name not in runtime.disabled_providers:
                     return [source]
                 break
-    return [s for s in SOURCES if s.enabled and s.name not in _disabled_providers]
+    return [
+        s for s in SOURCES if s.enabled and s.name not in runtime.disabled_providers
+    ]
 
 
 async def fallback_search(
     query: str, debug_sink: Callable | None = None
 ) -> list[TorrentResult]:
-    global _last_used_provider, _provider_failures
+    runtime = get_runtime_state()
     cache_key = query.strip().lower()
-    cached = _cache_get(_search_cache, cache_key)
+    cached = _cache_get(runtime.torrent_search_cache, cache_key)
     if cached is not None:
         return cached
     for source in get_enabled_sources():
         try:
             results = await source.search(query, debug_sink)
             if results:
-                _last_used_provider = source.name
-                _provider_failures.pop(source.name, None)
-                _cache_set(_search_cache, cache_key, results)
+                runtime.last_used_provider = source.name
+                runtime.provider_failures.pop(source.name, None)
+                _cache_set(runtime.torrent_search_cache, cache_key, results)
                 return results
         except Exception as exc:
             logger.debug("fallback source %s failed: %s", source.name, exc)
-            _provider_failures[source.name] = str(exc)
+            runtime.provider_failures[source.name] = str(exc)
             if debug_sink:
                 debug_sink(f"fallback {source.name} failed", str(exc))
-    _last_used_provider = None
+    runtime.last_used_provider = None
     return []
 
 
 async def fallback_top(
     category: str | None = None, debug_sink: Callable | None = None
 ) -> list[TorrentResult]:
-    global _last_used_provider, _provider_failures
+    runtime = get_runtime_state()
     cache_key = f"top:{category or 'all'}"
-    cached = _cache_get(_top_cache, cache_key)
+    cached = _cache_get(runtime.torrent_top_cache, cache_key)
     if cached is not None:
         return cached
     for source in get_enabled_sources():
         try:
             results = await source.top(category, debug_sink)
             if results:
-                _last_used_provider = source.name
-                _provider_failures.pop(source.name, None)
-                _cache_set(_top_cache, cache_key, results)
+                runtime.last_used_provider = source.name
+                runtime.provider_failures.pop(source.name, None)
+                _cache_set(runtime.torrent_top_cache, cache_key, results)
                 return results
         except Exception as exc:
             logger.debug("fallback source %s failed: %s", source.name, exc)
-            _provider_failures[source.name] = str(exc)
+            runtime.provider_failures[source.name] = str(exc)
             if debug_sink:
                 debug_sink(f"fallback {source.name} failed", str(exc))
-    _last_used_provider = None
+    runtime.last_used_provider = None
     return []

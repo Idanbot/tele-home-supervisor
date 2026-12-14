@@ -391,9 +391,7 @@ class TestFallbackFunctions:
 
 
 def test_get_provider_status_schema_and_toggle(monkeypatch):
-    monkeypatch.setattr(torrentsources, "_disabled_providers", set())
-    monkeypatch.setattr(torrentsources, "_forced_provider", None)
-    monkeypatch.setattr(torrentsources, "_provider_failures", {})
+    torrentsources.get_runtime_state().reset()
 
     statuses = get_provider_status()
     assert statuses

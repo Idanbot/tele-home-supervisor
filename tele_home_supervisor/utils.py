@@ -60,6 +60,19 @@ def _get_docker_client() -> DockerClient:
     return client
 
 
+def close_docker_client() -> None:
+    """Close and reset the shared Docker SDK client if initialized."""
+    global client
+    if client is None:
+        return
+    try:
+        client.close()
+    except Exception:
+        logger.warning("Failed to close Docker client", exc_info=True)
+    finally:
+        client = None
+
+
 def fmt_bytes(n: int) -> str:
     """Format bytes to human readable string using binary units (e.g. 1.2 GiB).
 

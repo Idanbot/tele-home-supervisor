@@ -167,8 +167,7 @@ class TestCachedFetch:
             return f"result-{call_count}"
 
         # Clear any existing cache
-        async with scheduled._cache_lock:
-            scheduled._cache.clear()
+        scheduled.get_runtime_state().reset()
 
         result1 = await scheduled._cached_fetch("test_key", ttl_s=3600, fetcher=fetcher)
         result2 = await scheduled._cached_fetch("test_key", ttl_s=3600, fetcher=fetcher)

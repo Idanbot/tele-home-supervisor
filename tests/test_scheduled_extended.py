@@ -65,8 +65,7 @@ def game_offer(title: str, *, active: bool = True, upcoming: bool = False):
 
 @pytest.mark.asyncio
 async def test_cached_fetch_uses_backoff_and_cached_value():
-    async with scheduled._cache_lock:
-        scheduled._cache.clear()
+    scheduled.get_runtime_state().reset()
 
     calls = 0
 

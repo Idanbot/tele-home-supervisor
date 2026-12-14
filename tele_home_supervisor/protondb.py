@@ -8,6 +8,8 @@ from urllib.parse import quote
 
 import httpx
 
+from . import clients
+
 __all__ = [
     "search_steam_games",
     "get_protondb_summary",
@@ -20,17 +22,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-_CLIENT: httpx.AsyncClient | None = None
-
 
 def _get_client() -> httpx.AsyncClient:
-    global _CLIENT
-    if _CLIENT is None:
-        _CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(12.0),
-            transport=httpx.AsyncHTTPTransport(retries=2),
-        )
-    return _CLIENT
+    return clients.get_http_client()
 
 
 _USER_AGENT = (

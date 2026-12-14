@@ -135,7 +135,7 @@ async def test_external_service_wrappers_and_steam_cache(monkeypatch):
         create_autospec(services.protondb.get_steam_player_count, return_value=42),
     )
 
-    services._STEAM_SEARCH_CACHE.clear()
+    services.get_runtime_state().reset()
 
     assert await services.piratebay_top("100") == [{"name": "top"}]
     assert await services.piratebay_search("ubuntu") == [{"name": "search"}]

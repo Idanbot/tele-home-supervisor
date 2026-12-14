@@ -7,21 +7,13 @@ from typing import Any
 
 import httpx
 
-from . import config
+from . import clients, config
 
 logger = logging.getLogger(__name__)
 
-_CLIENT: httpx.AsyncClient | None = None
-
 
 def _get_client() -> httpx.AsyncClient:
-    global _CLIENT
-    if _CLIENT is None:
-        _CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(12.0),
-            transport=httpx.AsyncHTTPTransport(retries=2),
-        )
-    return _CLIENT
+    return clients.get_http_client()
 
 
 def _ensure_api_key() -> None:

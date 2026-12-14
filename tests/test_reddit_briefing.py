@@ -162,7 +162,8 @@ async def test_reddit_digest_handles_empty_and_failure(monkeypatch) -> None:
 async def test_reddit_digest_uses_archive_when_old_reddit_requires_login(
     monkeypatch,
 ) -> None:
-    monkeypatch.setattr(reddit_briefing, "_CANDIDATE_CACHE", {})
+    reddit_briefing.get_runtime_state().reset()
+    await reddit_briefing.clients.close_http_clients()
     settings = RedditBriefingSettings(
         enabled_groups=set(), custom_subreddits={"technology"}, post_count=2, mode="top"
     )
@@ -225,7 +226,8 @@ async def test_reddit_digest_uses_archive_when_old_reddit_requires_login(
 
 @pytest.mark.asyncio
 async def test_fetch_candidates_scrapes_and_caches(monkeypatch) -> None:
-    reddit_briefing._CANDIDATE_CACHE.clear()
+    reddit_briefing.get_runtime_state().reset()
+    await reddit_briefing.clients.close_http_clients()
     scraped = [
         {
             "id": "one",

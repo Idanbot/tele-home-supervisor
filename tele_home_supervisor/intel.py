@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from defusedxml import ElementTree as ET
 
-from . import config, utils
+from . import clients, config, utils
 from . import scheduled as scheduled_fetchers
 from .models.bot_state import BotState
 from .orange_echo import OrangeEchoClient, OrangeEchoError
@@ -46,17 +46,9 @@ TTS_SECTIONS = [
 _WEATHER_TIMEOUT = httpx.Timeout(12.0, connect=3.5)
 _WEATHER_RETRIES = 3  # per-location attempts in the fallback path
 
-_CLIENT: httpx.AsyncClient | None = None
-
 
 def _get_client() -> httpx.AsyncClient:
-    global _CLIENT
-    if _CLIENT is None:
-        _CLIENT = httpx.AsyncClient(
-            timeout=_WEATHER_TIMEOUT,
-            transport=httpx.AsyncHTTPTransport(retries=2),
-        )
-    return _CLIENT
+    return clients.get_http_client("intel", timeout=_WEATHER_TIMEOUT)
 
 
 def get_greeting(name: str = "Idan") -> str:

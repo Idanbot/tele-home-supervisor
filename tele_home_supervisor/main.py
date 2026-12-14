@@ -17,7 +17,7 @@ from telegram.ext import (
     filters,
 )
 
-from . import config
+from . import clients, config
 from .background import cancel_tasks, ensure_started
 from .commands import COMMANDS
 from .handlers import dispatch
@@ -40,6 +40,7 @@ def build_application() -> Application:
     app = Application.builder().token(config.TOKEN).build()
 
     state: BotState = app.bot_data.setdefault(BOT_STATE_KEY, BotState())
+    state.bind_runtime()
     state.load_state()
     persistence_ok, persistence_message = state.persistence_status()
     if persistence_ok:
@@ -111,6 +112,7 @@ async def _post_shutdown(app: Application) -> None:
         if inspect.iscoroutinefunction(flush):
             await flush()
         state.save(force=True)
+    await clients.close_all()
     logger.info("Shutdown complete")
 
 

@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import config
+from . import clients, config
 
 logger = logging.getLogger(__name__)
 
@@ -58,17 +58,9 @@ _TRACKERS = [
     "udp://open.stealth.si:80/announce",
 ]
 
-_CLIENT: httpx.AsyncClient | None = None
-
 
 def _get_client() -> httpx.AsyncClient:
-    global _CLIENT
-    if _CLIENT is None:
-        _CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(12.0),
-            transport=httpx.AsyncHTTPTransport(retries=2),
-        )
-    return _CLIENT
+    return clients.get_http_client()
 
 
 def category_help() -> str:
@@ -283,7 +275,7 @@ async def top(category: str | None, debug_sink=None) -> list[dict[str, Any]]:
         _ensure_not_blocked(html_text)
         results = _top_n(_parse_rows(html_text), 10)
         if results:
-            torrentsources._last_used_provider = "PirateBay"
+            torrentsources.set_last_used_provider("PirateBay")
             return results
     except Exception as exc:
         logger.debug("piratebay top html failed: %s", exc)
@@ -297,7 +289,7 @@ async def top(category: str | None, debug_sink=None) -> list[dict[str, Any]]:
         else:
             results = await _api_top(category, debug_sink)
         if results:
-            torrentsources._last_used_provider = "PirateBay API"
+            torrentsources.set_last_used_provider("PirateBay API")
             return results
 
     # Try fallback sources when PirateBay fails
@@ -328,11 +320,11 @@ async def _search_html(
         results = _top_n(_parse_rows(html_text), 10)
         if results:
             logger.debug("piratebay search html results: %s", len(results))
-            torrentsources._last_used_provider = "PirateBay"
+            torrentsources.set_last_used_provider("PirateBay")
             return results, True
         if _is_no_results(html_text):
             logger.debug("piratebay search html no results")
-            torrentsources._last_used_provider = "PirateBay"
+            torrentsources.set_last_used_provider("PirateBay")
             return [], True
         logger.debug("piratebay search html parse empty; falling back to api")
     except Exception as exc:
@@ -362,7 +354,7 @@ async def search(query: str, debug_sink=None) -> list[dict[str, Any]]:
     results = await _api_search(q, debug_sink=debug_sink)
     if results:
         logger.debug("piratebay search api results: %s", len(results))
-        torrentsources._last_used_provider = "PirateBay API"
+        torrentsources.set_last_used_provider("PirateBay API")
         return results
     logger.debug("piratebay search api empty; trying fallback sources")
 

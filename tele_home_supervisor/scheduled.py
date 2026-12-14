@@ -17,6 +17,8 @@ from urllib.parse import quote_plus
 
 import httpx
 
+from . import clients
+from .models.runtime_state import get_runtime_state
 from .models.scheduled_cache import ScheduledCacheEntry
 
 logger = logging.getLogger(__name__)
@@ -25,20 +27,9 @@ _GAME_OFFERS_TTL_S = 24 * 60 * 60
 _CACHE_BASE_BACKOFF_S = 15 * 60
 _CACHE_MAX_BACKOFF_S = 6 * 60 * 60
 
-_cache_lock = asyncio.Lock()
-_cache: dict[str, ScheduledCacheEntry] = {}
-
-_CLIENT: httpx.AsyncClient | None = None
-
 
 def _get_client() -> httpx.AsyncClient:
-    global _CLIENT
-    if _CLIENT is None:
-        _CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(15.0),
-            transport=httpx.AsyncHTTPTransport(retries=2),
-        )
-    return _CLIENT
+    return clients.get_http_client()
 
 
 def _is_error_value(value: object | None) -> bool:
@@ -54,9 +45,12 @@ async def _cached_fetch(
     ttl_s: float,
     fetcher: Callable[[], Any],
 ) -> Any:
+    runtime = get_runtime_state()
+    cache = runtime.scheduled_cache
+    cache_lock = runtime.scheduled_cache_lock
     now = time.monotonic()
-    async with _cache_lock:
-        entry = _cache.get(key)
+    async with cache_lock:
+        entry = cache.get(key)
         if entry and entry.value is not None and (now - entry.fetched_at) < ttl_s:
             return entry.value
         if entry and now < entry.next_retry_at:
@@ -73,8 +67,8 @@ async def _cached_fetch(
         if _is_error_value(value):
             raise RuntimeError("fetch returned error value")
     except Exception as exc:
-        async with _cache_lock:
-            entry = _cache.get(key)
+        async with cache_lock:
+            entry = cache.get(key)
             error_count = (entry.error_count if entry else 0) + 1
             backoff = min(
                 _CACHE_MAX_BACKOFF_S, _CACHE_BASE_BACKOFF_S * (2 ** (error_count - 1))
@@ -84,11 +78,11 @@ async def _cached_fetch(
                 entry.error_count = error_count
                 entry.next_retry_at = next_retry_at
                 entry.last_error = value
-                _cache[key] = entry
+                cache[key] = entry
                 if entry.value is not None:
                     logger.warning("Using cached %s after fetch error: %s", key, exc)
                     return entry.value
-            _cache[key] = ScheduledCacheEntry(
+            cache[key] = ScheduledCacheEntry(
                 value=None,
                 fetched_at=0.0,
                 error_count=error_count,
@@ -99,8 +93,8 @@ async def _cached_fetch(
             return value
         raise
 
-    async with _cache_lock:
-        _cache[key] = ScheduledCacheEntry(value=value, fetched_at=now)
+    async with cache_lock:
+        cache[key] = ScheduledCacheEntry(value=value, fetched_at=now)
     return value
 
 

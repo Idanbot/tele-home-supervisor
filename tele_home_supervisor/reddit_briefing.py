@@ -13,7 +13,9 @@ from typing import Any
 
 import httpx
 
+from . import clients
 from .models.reddit_settings import RedditBriefingSettings, normalize_subreddit
+from .models.runtime_state import get_runtime_state
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +27,6 @@ _USER_AGENT = (
 )
 _TIMEOUT = httpx.Timeout(10.0, connect=3.5)
 _CACHE_TTL_SECONDS = 30 * 60
-_CANDIDATE_CACHE: dict[tuple[str, str], tuple[float, tuple[dict[str, Any], ...]]] = {}
 REDDIT_FETCH_MODES = {"top", "trending", "random"}
 _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
 _VIDEO_SUFFIXES = (".mp4", ".webm", ".mov")
@@ -250,30 +251,31 @@ async def _fetch_archive_candidates(
 async def _fetch_candidates(subreddit: str, mode: str) -> list[dict[str, Any]]:
     sort = "top" if mode == "top" else "hot"
     cache_key = (subreddit, sort)
-    cached = _CANDIDATE_CACHE.get(cache_key)
+    cache = get_runtime_state().reddit_candidate_cache
+    cached = cache.get(cache_key)
     now = time.monotonic()
     if cached and now - cached[0] < _CACHE_TTL_SECONDS:
         return [dict(post) for post in cached[1]]
 
-    async with httpx.AsyncClient(
+    client = clients.get_http_client(
+        "reddit",
         headers={"User-Agent": _USER_AGENT},
         timeout=_TIMEOUT,
         follow_redirects=True,
-        transport=httpx.AsyncHTTPTransport(retries=2),
-    ) as client:
-        try:
-            posts = await _fetch_html_candidates(client, subreddit, mode)
-        except (httpx.HTTPError, ValueError) as exc:
-            logger.warning(
-                "Reddit HTML scrape failed for r/%s (%s), using Arctic Shift: %s",
-                subreddit,
-                mode,
-                exc,
-            )
-            posts = await _fetch_archive_candidates(client, subreddit, mode)
+    )
+    try:
+        posts = await _fetch_html_candidates(client, subreddit, mode)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning(
+            "Reddit HTML scrape failed for r/%s (%s), using Arctic Shift: %s",
+            subreddit,
+            mode,
+            exc,
+        )
+        posts = await _fetch_archive_candidates(client, subreddit, mode)
 
     if posts:
-        _CANDIDATE_CACHE[cache_key] = (
+        cache[cache_key] = (
             time.monotonic(),
             tuple(dict(post) for post in posts),
         )
