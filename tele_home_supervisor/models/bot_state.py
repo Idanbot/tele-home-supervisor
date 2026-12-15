@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from .. import config, services
 from . import persistence
@@ -675,7 +674,7 @@ class BotState:
         self, action: str, neurons_used: int, total_used_after: int
     ) -> None:
         """Log a Cloudflare Workers AI execution with date, time, action, and neurons used."""
-        now_str = datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M:%S")
+        now_str = datetime.now(config.get_timezone()).strftime("%Y-%m-%d %H:%M:%S")
         record = CFRunRecord(
             action=action,
             timestamp=now_str,

@@ -2,7 +2,9 @@ import json
 import os
 from unittest import mock
 
-from tele_home_supervisor import config
+import pytest
+
+from tele_home_supervisor import config, intel
 
 
 def test_settings_defaults():
@@ -20,7 +22,6 @@ def test_settings_defaults():
         assert settings.WOL_TARGET_IP == ""
         assert settings.WOL_TARGET_MAC == ""
         assert settings.WOL_PORT == 9
-        assert settings.WOL_HELPER_IMAGE == ""
         assert settings.WOL_SSH_TARGET == ""
         assert settings.WOL_SSH_PORT == 22
         assert settings.WOL_SSH_PASSWORD == ""
@@ -38,6 +39,9 @@ def test_settings_defaults():
         assert settings.DATA_DIR == "/app/data"
         assert settings.DOCKER_LOG_MAX_LINES == 5000
         assert settings.DOCKER_LOG_MAX_BYTES == 5 * 1024 * 1024
+        assert settings.TZ == "Asia/Jerusalem"
+        assert settings.INTEL_RECIPIENT_NAME == "Idan"
+        assert len(settings.INTEL_WEATHER_LOCATIONS) == 3
 
 
 def test_settings_custom():
@@ -163,7 +167,6 @@ def test_settings_legacy_wol_populates_default_managed_host():
         "WOL_TARGET_MAC": "aa:bb:cc:dd:ee:ff",
         "WOL_BROADCAST_IP": "192.168.1.255",
         "WOL_PORT": "9",
-        "WOL_HELPER_IMAGE": "ghcr.io/example/wol-helper:latest",
         "WOL_SSH_TARGET": "pc-user@192.168.1.10",
         "WOL_SSH_PORT": "22",
         "WOL_SSH_PASSWORD": "hunter2",
@@ -177,6 +180,44 @@ def test_settings_legacy_wol_populates_default_managed_host():
         assert host.name == "default"
         assert host.ping_host == "192.168.1.10"
         assert host.mac == "aa:bb:cc:dd:ee:ff"
-        assert settings.WOL_HELPER_IMAGE == "ghcr.io/example/wol-helper:latest"
         assert settings.WOL_SSH_PASSWORD == "hunter2"
         assert host.ssh_password_env == "WOL_SSH_PASSWORD"
+
+
+def test_lazy_config_exports_refresh_after_cache_clear(monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "lazy-token-1")
+    monkeypatch.setenv("ALLOWED_CHAT_IDS", "-1001234567890, 42")
+    config.get_settings.cache_clear()
+    try:
+        assert config.TOKEN == "lazy-token-1"
+        assert config.ALLOWED == {-1001234567890, 42}
+
+        monkeypatch.setenv("BOT_TOKEN", "lazy-token-2")
+        config.get_settings.cache_clear()
+        assert config.TOKEN == "lazy-token-2"
+
+        with pytest.raises(AttributeError):
+            _ = config.NON_EXISTENT_SETTING_XYZ
+    finally:
+        config.get_settings.cache_clear()
+
+
+def test_timezone_and_intel_profile_configuration(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    monkeypatch.setenv("INTEL_RECIPIENT_NAME", "Alex")
+    monkeypatch.setenv(
+        "INTEL_WEATHER_LOCATIONS_JSON",
+        json.dumps([{"name": "London", "lat": 51.5072, "lon": -0.1276}]),
+    )
+    config.get_settings.cache_clear()
+    try:
+        assert str(config.get_timezone()) == "UTC"
+        assert "Alex" in intel.get_greeting()
+        assert config.INTEL_WEATHER_LOCATIONS == [
+            {"name": "London", "lat": 51.5072, "lon": -0.1276}
+        ]
+
+        monkeypatch.setenv("TZ", "Not/A_Real_Zone")
+        assert str(config.get_timezone()) == "Asia/Jerusalem"
+    finally:
+        config.get_settings.cache_clear()

@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import httpx
 from defusedxml import ElementTree as ET
@@ -21,8 +20,6 @@ from .reddit_briefing import get_reddit_digest, get_reddit_digest_posts
 
 logger = logging.getLogger(__name__)
 
-
-_ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 
 INTEL_MODULES = [
     ("greeting", "👋 Greeting"),
@@ -51,9 +48,10 @@ def _get_client() -> httpx.AsyncClient:
     return clients.get_http_client("intel", timeout=_WEATHER_TIMEOUT)
 
 
-def get_greeting(name: str = "Idan") -> str:
+def get_greeting(name: str | None = None) -> str:
     """Greeting Module."""
-    now = datetime.now(_ISRAEL_TZ)
+    recipient = name if name is not None else config.get_settings().INTEL_RECIPIENT_NAME
+    now = datetime.now(config.get_timezone())
     hour = now.hour
 
     if 5 <= hour < 12:
@@ -65,17 +63,13 @@ def get_greeting(name: str = "Idan") -> str:
     else:
         period = "night"
 
-    return f"☀️ <b>Good {period}, {name}!</b>"
+    return f"☀️ <b>Good {period}, {html.escape(recipient)}!</b>"
 
 
 async def get_weather() -> str:
     """Weather module using Open-Meteo with resilient fallback fetches."""
-    locations: list[dict[str, float | str]] = [
-        {"name": "Haifa", "lat": 32.7940, "lon": 34.9896},
-        {"name": "Omer", "lat": 31.2464, "lon": 34.7961},
-        {"name": "Tel Aviv", "lat": 32.0853, "lon": 34.7818},
-    ]
-    lines = ["🌡️ <b>Weather in Israel</b>"]
+    locations = config.get_settings().INTEL_WEATHER_LOCATIONS
+    lines = ["🌡️ <b>Weather Forecast</b>"]
     data, failures = await _fetch_weather_payloads(locations)
 
     if not data:
@@ -221,7 +215,7 @@ async def build_intel_briefing(
     tasks = []
 
     if "greeting" not in disabled:
-        tasks.append(asyncio.to_thread(get_greeting, "Idan"))
+        tasks.append(asyncio.to_thread(get_greeting))
 
     if "weather" not in disabled:
         tasks.append(get_weather())
@@ -392,11 +386,7 @@ def clean_text_for_tts(text: str) -> str:
 
 async def get_weather_for_tts() -> str:
     """Weather summary formatted for TTS with a daily average for each city."""
-    locations: list[dict[str, float | str]] = [
-        {"name": "Haifa", "lat": 32.7940, "lon": 34.9896},
-        {"name": "Omer", "lat": 31.2464, "lon": 34.7961},
-        {"name": "Tel Aviv", "lat": 32.0853, "lon": 34.7818},
-    ]
+    locations = config.get_settings().INTEL_WEATHER_LOCATIONS
     data, _ = await _fetch_weather_payloads(locations)
     city_temperatures = []
     precip_probs = []

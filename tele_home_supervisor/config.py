@@ -7,19 +7,32 @@ import logging
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
 
 from .models.managed_host import ManagedHost
 from .models.settings import Settings
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_TIMEZONE = "Asia/Jerusalem"
+DEFAULT_INTEL_WEATHER_LOCATIONS: list[dict[str, float | str]] = [
+    {"name": "Haifa", "lat": 32.7940, "lon": 34.9896},
+    {"name": "Omer", "lat": 31.2464, "lon": 34.7961},
+    {"name": "Tel Aviv", "lat": 32.0853, "lon": 34.7818},
+]
+
 
 def _split_ints(s: str) -> set[int]:
-    out = set()
+    out: set[int] = set()
     for part in (s or "").split(","):
         p = part.strip()
-        if p.isdigit():
+        if not p:
+            continue
+        try:
             out.add(int(p))
+        except ValueError:
+            continue
     return out
 
 
@@ -27,7 +40,10 @@ def _read_optional_int(name: str) -> int | None:
     value = (os.environ.get(name) or "").strip()
     if not value:
         return None
-    return int(value) if value.isdigit() else None
+    try:
+        return int(value)
+    except ValueError:
+        return None
 
 
 def _split_paths(s: str) -> list[str]:
@@ -63,6 +79,35 @@ def _normalize_aliases(raw: object) -> tuple[str, ...]:
     if isinstance(raw, list):
         return tuple(str(item).strip() for item in raw if str(item).strip())
     return ()
+
+
+def _read_intel_weather_locations(raw: str) -> list[dict[str, float | str]]:
+    payload = _strip_outer_quotes(raw)
+    if not payload:
+        return [dict(loc) for loc in DEFAULT_INTEL_WEATHER_LOCATIONS]
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        logger.warning("Invalid INTEL_WEATHER_LOCATIONS_JSON: %s", exc)
+        return [dict(loc) for loc in DEFAULT_INTEL_WEATHER_LOCATIONS]
+    if not isinstance(data, list):
+        logger.warning("INTEL_WEATHER_LOCATIONS_JSON must be a JSON array.")
+        return [dict(loc) for loc in DEFAULT_INTEL_WEATHER_LOCATIONS]
+
+    locations: list[dict[str, float | str]] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        try:
+            lat = float(item["lat"])
+            lon = float(item["lon"])
+        except KeyError, TypeError, ValueError:
+            continue
+        locations.append({"name": name, "lat": lat, "lon": lon})
+    return locations or [dict(loc) for loc in DEFAULT_INTEL_WEATHER_LOCATIONS]
 
 
 def _read_managed_hosts_json(raw: str) -> list[ManagedHost]:
@@ -176,7 +221,7 @@ def _legacy_wol_host() -> ManagedHost | None:
 
 
 @lru_cache(maxsize=1)
-def get_settings() -> Settings:
+def _cached_get_settings() -> Settings:
     """Read configuration from environment variables (memoized)."""
     token = os.environ.get("BOT_TOKEN") or None
     owner_id = _read_optional_int("OWNER_ID")
@@ -231,7 +276,6 @@ def get_settings() -> Settings:
         bot_auto_delete_media_hours = 24.0
     alert_ping_lan = _split_csv(os.environ.get("ALERT_PING_LAN_TARGETS", ""))
     alert_ping_wan = _split_csv(os.environ.get("ALERT_PING_WAN_TARGETS", ""))
-    wol_helper_image = (os.environ.get("WOL_HELPER_IMAGE") or "").strip()
     managed_hosts = _read_managed_hosts_json(os.environ.get("MANAGED_HOSTS_JSON", ""))
     legacy_host = _legacy_wol_host()
     if legacy_host is not None and not any(
@@ -311,6 +355,14 @@ def get_settings() -> Settings:
     if docker_log_max_bytes is None or docker_log_max_bytes <= 0:
         docker_log_max_bytes = 5 * 1024 * 1024
 
+    tz_name = (os.environ.get("TZ") or DEFAULT_TIMEZONE).strip() or DEFAULT_TIMEZONE
+    intel_recipient_name = (
+        os.environ.get("INTEL_RECIPIENT_NAME") or "Idan"
+    ).strip() or "Idan"
+    intel_weather_locations = _read_intel_weather_locations(
+        os.environ.get("INTEL_WEATHER_LOCATIONS_JSON", "")
+    )
+
     return Settings(
         BOT_TOKEN=token,
         OWNER_ID=owner_id,
@@ -339,7 +391,6 @@ def get_settings() -> Settings:
         if legacy_host is not None
         else "",
         WOL_PORT=legacy_host.wol_port if legacy_host is not None else 9,
-        WOL_HELPER_IMAGE=wol_helper_image,
         WOL_SSH_TARGET=legacy_host.ssh_target if legacy_host is not None else "",
         WOL_SSH_PORT=legacy_host.ssh_port if legacy_host is not None else 22,
         WOL_SSH_PASSWORD=(os.environ.get("WOL_SSH_PASSWORD") or "").strip(),
@@ -370,12 +421,32 @@ def get_settings() -> Settings:
         DATA_DIR=data_dir,
         DOCKER_LOG_MAX_LINES=docker_log_max_lines,
         DOCKER_LOG_MAX_BYTES=docker_log_max_bytes,
+        TZ=tz_name,
+        INTEL_RECIPIENT_NAME=intel_recipient_name,
+        INTEL_WEATHER_LOCATIONS=intel_weather_locations,
     )
+
+
+def get_settings() -> Settings:
+    """Read configuration from environment variables (memoized)."""
+    return _cached_get_settings()
+
+
+def _clear_settings_cache() -> None:
+    _cached_get_settings.cache_clear()
+    g = globals()
+    for name in (*_LEGACY_EXPORTS, *Settings.__dataclass_fields__):
+        g.pop(name, None)
+
+
+get_settings.cache_clear = _clear_settings_cache  # type: ignore[attr-defined]
+get_settings.cache_info = _cached_get_settings.cache_info  # type: ignore[attr-defined]
+get_settings.__wrapped__ = _cached_get_settings.__wrapped__  # type: ignore[attr-defined]
 
 
 def _read_settings() -> Settings:
     """Read settings without the memoized compatibility layer."""
-    return get_settings.__wrapped__()
+    return _cached_get_settings.__wrapped__()
 
 
 def validate_settings() -> None:
@@ -438,53 +509,42 @@ def get_data_dir() -> Path:
     return Path(get_settings().DATA_DIR)
 
 
+def get_timezone() -> ZoneInfo:
+    """Return the configured ZoneInfo from TZ (defaults to Asia/Jerusalem)."""
+    tz_name = (os.environ.get("TZ") or "").strip() or get_settings().TZ
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:
+        logger.warning("Invalid TZ %r, falling back to %s", tz_name, DEFAULT_TIMEZONE)
+        return ZoneInfo(DEFAULT_TIMEZONE)
+
+
 # Support legacy module-level attribute access by proxying to get_settings()
 class _SettingsProxy:
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(get_settings(), name)
 
 
 settings = _SettingsProxy()
 
-# Exported constants as properties/proxies to keep backward compatibility
-# while allowing late initialization.
-TOKEN = settings.BOT_TOKEN
-OWNER_ID = settings.OWNER_ID
-ALLOWED = settings.ALLOWED_CHAT_IDS
-BLOCKED_IDS = settings.BLOCKED_IDS
-RATE_LIMIT_S = settings.RATE_LIMIT_S
-SHOW_WAN = settings.SHOW_WAN
-WATCH_PATHS = settings.WATCH_PATHS
-OLLAMA_HOST = settings.OLLAMA_HOST
-OLLAMA_ALLOWED_HOSTS = settings.OLLAMA_ALLOWED_HOSTS
-OLLAMA_MODEL = settings.OLLAMA_MODEL
-QBT_TIMEOUT_S = settings.QBT_TIMEOUT_S
-BOT_AUTH_TOTP_SECRET = settings.BOT_AUTH_TOTP_SECRET
-BOT_AUTH_TTL_HOURS = settings.BOT_AUTH_TTL_HOURS
-BOT_AUTO_DELETE_MEDIA_HOURS = settings.BOT_AUTO_DELETE_MEDIA_HOURS
-ALERT_PING_LAN_TARGETS = settings.ALERT_PING_LAN_TARGETS
-ALERT_PING_WAN_TARGETS = settings.ALERT_PING_WAN_TARGETS
-WOL_TARGET_IP = settings.WOL_TARGET_IP
-WOL_TARGET_MAC = settings.WOL_TARGET_MAC
-WOL_BROADCAST_IP = settings.WOL_BROADCAST_IP
-WOL_PORT = settings.WOL_PORT
-WOL_HELPER_IMAGE = settings.WOL_HELPER_IMAGE
-WOL_SSH_TARGET = settings.WOL_SSH_TARGET
-WOL_SSH_PORT = settings.WOL_SSH_PORT
-WOL_SSH_PASSWORD = settings.WOL_SSH_PASSWORD
-WOL_SHUTDOWN_REMOTE_CMD = settings.WOL_SHUTDOWN_REMOTE_CMD
-WOL_VERIFY_TIMEOUT_S = settings.WOL_VERIFY_TIMEOUT_S
-WOL_VERIFY_INTERVAL_S = settings.WOL_VERIFY_INTERVAL_S
-DEFAULT_MANAGED_HOST = settings.DEFAULT_MANAGED_HOST
-MANAGED_HOSTS = settings.MANAGED_HOSTS
-NETWORK_INVENTORY_TARGETS = settings.NETWORK_INVENTORY_TARGETS
-NETWORK_INVENTORY_INTERVAL_S = settings.NETWORK_INVENTORY_INTERVAL_S
-NETWORK_INVENTORY_RETENTION_DAYS = settings.NETWORK_INVENTORY_RETENTION_DAYS
-NETWORK_INVENTORY_MAX_SCANS_PER_DEVICE = settings.NETWORK_INVENTORY_MAX_SCANS_PER_DEVICE
-NETWORK_INVENTORY_SCAN_TIMEOUT_S = settings.NETWORK_INVENTORY_SCAN_TIMEOUT_S
-NETWORK_INVENTORY_NMAP_ARGS = settings.NETWORK_INVENTORY_NMAP_ARGS
-ORANGE_ECHO_BASE_URL = settings.ORANGE_ECHO_BASE_URL
-ORANGE_ECHO_API_KEY = settings.ORANGE_ECHO_API_KEY
-DATA_DIR = settings.DATA_DIR
-DOCKER_LOG_MAX_LINES = settings.DOCKER_LOG_MAX_LINES
-DOCKER_LOG_MAX_BYTES = settings.DOCKER_LOG_MAX_BYTES
+_LEGACY_EXPORTS: dict[str, str] = {
+    "TOKEN": "BOT_TOKEN",  # noqa: S105 # nosec B105
+    "ALLOWED": "ALLOWED_CHAT_IDS",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily resolve module-level config exports against ``get_settings()``."""
+    target = _LEGACY_EXPORTS.get(name, name)
+    s = get_settings()
+    if hasattr(s, target):
+        return getattr(s, target)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(
+        set(globals())
+        | set(_LEGACY_EXPORTS)
+        | set(Settings.__dataclass_fields__.keys())
+    )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .managed_host import ManagedHost
 
@@ -36,7 +36,6 @@ class Settings:
     WOL_TARGET_MAC: str
     WOL_BROADCAST_IP: str
     WOL_PORT: int
-    WOL_HELPER_IMAGE: str
     WOL_SSH_TARGET: str
     WOL_SSH_PORT: int
     WOL_SSH_PASSWORD: str
@@ -75,3 +74,14 @@ class Settings:
     # Docker logs
     DOCKER_LOG_MAX_LINES: int = 5000
     DOCKER_LOG_MAX_BYTES: int = 5 * 1024 * 1024
+
+    # Timezone & Intel briefing profile
+    TZ: str = "Asia/Jerusalem"
+    INTEL_RECIPIENT_NAME: str = "Idan"
+    INTEL_WEATHER_LOCATIONS: list[dict[str, float | str]] = field(
+        default_factory=lambda: [
+            {"name": "Haifa", "lat": 32.7940, "lon": 34.9896},
+            {"name": "Omer", "lat": 31.2464, "lon": 34.7961},
+            {"name": "Tel Aviv", "lat": 32.0853, "lon": 34.7818},
+        ]
+    )

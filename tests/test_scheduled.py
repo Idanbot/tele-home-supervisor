@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from tele_home_supervisor import scheduled
@@ -58,12 +59,8 @@ class TestFetchHackernewsTop:
     @pytest.mark.asyncio
     @patch("tele_home_supervisor.scheduled.asyncio.sleep", new_callable=AsyncMock)
     async def test_handles_api_error(self, mock_sleep) -> None:
-        import requests as real_requests
-
         client = MagicMock()
-        client.get = AsyncMock(
-            side_effect=real_requests.RequestException("Network error")
-        )
+        client.get = AsyncMock(side_effect=httpx.RequestError("Network error"))
 
         with patch("tele_home_supervisor.scheduled._get_client", return_value=client):
             result = await scheduled.fetch_hackernews_top(limit=3)

@@ -821,7 +821,6 @@ dependencies = [
     { name = "python-telegram-bot" },
     { name = "qbittorrent-api" },
     { name = "qrcode", extra = ["pil"] },
-    { name = "requests" },
     { name = "urllib3" },
 ]
 
@@ -851,7 +850,6 @@ requires-dist = [
     { name = "python-telegram-bot", specifier = ">=22.6" },
     { name = "qbittorrent-api", specifier = ">=2025.11.1" },
     { name = "qrcode", extras = ["pil"], specifier = ">=8.2" },
-    { name = "requests", specifier = ">=2.32.5" },
     { name = "urllib3", specifier = ">=2.8.0" },
 ]
 

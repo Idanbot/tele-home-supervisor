@@ -7,14 +7,13 @@ import inspect
 import logging
 from datetime import datetime
 from io import BytesIO
-from zoneinfo import ZoneInfo
 
 import httpx
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from .. import intel, reddit_briefing
+from .. import config, intel, reddit_briefing
 from .. import scheduled as scheduled_fetchers
 from ..models.reddit_settings import (
     REDDIT_FETCH_SUBREDDITS,
@@ -314,7 +313,7 @@ async def cmd_humblefree_now(
 def build_intel_settings_view(
     chat_id: int, state: BotState
 ) -> tuple[str, InlineKeyboardMarkup]:
-    now_israel = datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%H:%M")
+    now_israel = datetime.now(config.get_timezone()).strftime("%H:%M")
     fire_h, fire_m = state.get_intel_fire_time(chat_id)
     fire_str = f"{fire_h:02d}:{fire_m:02d}"
     tts_on = state.is_tts_announcer_enabled(chat_id)

@@ -13,12 +13,11 @@ from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from telegram.constants import ParseMode
 from telegram.ext import Application
 
-from . import alerting, intel, network_inventory, release_monitor
+from . import alerting, config, intel, network_inventory, release_monitor
 from . import scheduled as scheduled_fetchers
 from .config import settings
 from .models.torrent_snapshot import TorrentSnapshot
@@ -41,7 +40,6 @@ _HEARTBEAT_INTERVAL_S = 30.0
 _POLL_INTERVAL_S = 30.0
 _ALERT_POLL_INTERVAL_S = 60.0
 _MEDIA_CLEANUP_INTERVAL_S = 900.0  # check every 15 minutes
-_ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 _HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "bot_heartbeat"
 
 # ---------------------------------------------------------------------------
@@ -454,8 +452,8 @@ async def _alerts_loop(app: Application) -> None:
 
 
 def _seconds_until_time(target_hour: int, target_minute: int = 0) -> float:
-    """Calculate seconds until next occurrence of target time in Israel timezone."""
-    now = datetime.now(_ISRAEL_TZ)
+    """Calculate seconds until next occurrence of target time in configured timezone."""
+    now = datetime.now(config.get_timezone())
     target = now.replace(
         hour=target_hour, minute=target_minute, second=0, microsecond=0
     )

@@ -55,7 +55,6 @@ services:
       - WOL_TARGET_MAC=${WOL_TARGET_MAC:-}
       - WOL_BROADCAST_IP=${WOL_BROADCAST_IP:-}
       - WOL_PORT=${WOL_PORT:-9}
-      - WOL_HELPER_IMAGE=${WOL_HELPER_IMAGE:-python:3.14-alpine}
       - WOL_SSH_TARGET=${WOL_SSH_TARGET:-}
       - WOL_SSH_PORT=${WOL_SSH_PORT:-22}
       - WOL_SSH_PASSWORD=${WOL_SSH_PASSWORD:-}
@@ -100,7 +99,6 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       - CONTAINERS=1
-      - EXEC=1
       - IMAGES=0
       - NETWORKS=0
       - NODES=0
