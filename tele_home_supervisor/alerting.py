@@ -459,6 +459,13 @@ def evaluate_alert_rules(
         if metric_value.is_event:
             if triggered:
                 state_entry.last_triggered_at = now
+                state.record_alert_event(
+                    rule.chat_id,
+                    rule.metric,
+                    metric_value.display,
+                    "triggered",
+                    timestamp=now,
+                )
                 notifications.append(
                     (rule.chat_id, _build_alert_message(rule, metric_value, False))
                 )
@@ -472,6 +479,13 @@ def evaluate_alert_rules(
             elapsed = now - state_entry.active_since
             if elapsed >= duration_s and not _is_active(state_entry):
                 state_entry.last_triggered_at = now
+                state.record_alert_event(
+                    rule.chat_id,
+                    rule.metric,
+                    metric_value.display,
+                    "triggered",
+                    timestamp=now,
+                )
                 notifications.append(
                     (rule.chat_id, _build_alert_message(rule, metric_value, False))
                 )
@@ -480,6 +494,13 @@ def evaluate_alert_rules(
             state_entry.active_since = None
             if _is_active(state_entry):
                 state_entry.last_cleared_at = now
+                state.record_alert_event(
+                    rule.chat_id,
+                    rule.metric,
+                    metric_value.display,
+                    "resolved",
+                    timestamp=now,
+                )
                 notifications.append(
                     (rule.chat_id, _build_alert_message(rule, metric_value, True))
                 )

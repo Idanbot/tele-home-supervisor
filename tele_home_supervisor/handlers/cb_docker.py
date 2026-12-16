@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import io
 import logging
 import math
+from collections.abc import Iterable
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
@@ -164,12 +166,31 @@ def _render_logs_page(
     return msg, InlineKeyboardMarkup(buttons), start
 
 
+def _encode_container_token(name: str) -> str:
+    """Return a compact callback-safe token for *name* (hashing names >30 bytes)."""
+    raw = name.encode("utf-8")
+    if len(raw) <= 30:
+        return name
+    return f"~{hashlib.sha256(raw).hexdigest()[:12]}"
+
+
+def _resolve_container_token(token: str, cached_names: Iterable[str]) -> str:
+    """Resolve a hashed container callback token back to its full container name."""
+    if not token.startswith("~"):
+        return token
+    for name in cached_names:
+        if _encode_container_token(name) == token:
+            return name
+    return token
+
+
 def _format_log_callback(
     container: str, start: int, since: int | None, action: str
 ) -> str:
+    token = _encode_container_token(container)
     if since is None:
-        return f"dlogs:{action}:{container}:{start}"
-    return f"dlogs:{action}:{container}:{start}:{since}"
+        return f"dlogs:{action}:{token}:{start}"
+    return f"dlogs:{action}:{token}:{start}:{since}"
 
 
 # ---------------------------------------------------------------------------
@@ -188,8 +209,9 @@ def build_dlogs_selection_keyboard(
 
     row: list[InlineKeyboardButton] = []
     for name in containers[start:end]:
+        token = _encode_container_token(name)
         row.append(
-            InlineKeyboardButton(f"📜 {name[:20]}", callback_data=f"dlogs:{name[:30]}")
+            InlineKeyboardButton(f"📜 {name[:20]}", callback_data=f"dlogs:{token}")
         )
         if len(row) == 2:
             buttons.append(row)
@@ -211,13 +233,12 @@ def build_docker_keyboard(containers: list[str], page: int = 0) -> InlineKeyboar
     start = page * DOCKER_PAGE_SIZE
     end = start + DOCKER_PAGE_SIZE
     for name in containers[start:end]:
+        token = _encode_container_token(name)
         buttons.append(
             [
-                InlineKeyboardButton(
-                    f"📜 {name[:12]}", callback_data=f"dlogs:{name[:30]}"
-                ),
-                InlineKeyboardButton("❤️", callback_data=f"dhealth:{name[:30]}"),
-                InlineKeyboardButton("📊", callback_data=f"dstats:{name[:30]}"),
+                InlineKeyboardButton(f"📜 {name[:12]}", callback_data=f"dlogs:{token}"),
+                InlineKeyboardButton("❤️", callback_data=f"dhealth:{token}"),
+                InlineKeyboardButton("📊", callback_data=f"dstats:{token}"),
             ]
         )
 
@@ -239,14 +260,14 @@ def build_docker_keyboard(containers: list[str], page: int = 0) -> InlineKeyboar
 async def handle_dlogs_callback(query, context, container: str) -> None:
     state: BotState = get_state(context.application)
     await state.maybe_refresh("containers")
-    if state.get_cached("containers") and container not in state.get_cached(
-        "containers"
-    ):
-        await query.message.reply_text(f"❌ Unknown container: {container}")
+    cached = state.get_cached("containers")
+    resolved = _resolve_container_token(container, cached)
+    if cached and resolved not in cached:
+        await query.message.reply_text(f"❌ Unknown container: {resolved}")
         return
-    lines = await _get_log_lines(state, container, refresh=True)
+    lines = await _get_log_lines(state, resolved, refresh=True)
     start = max(len(lines) - LOG_PAGE_SIZE, 0)
-    msg, keyboard, _ = _render_logs_page(container, lines, start)
+    msg, keyboard, _ = _render_logs_page(resolved, lines, start)
     await query.message.reply_text(
         msg, parse_mode=ParseMode.HTML, reply_markup=keyboard
     )
@@ -256,8 +277,11 @@ async def handle_dlogs_page(
     query, context, container: str, start: int, since: int | None, refresh: bool
 ) -> None:
     state: BotState = get_state(context.application)
-    lines = await _get_log_lines(state, container, refresh=refresh, since=since)
-    msg, keyboard, _ = _render_logs_page(container, lines, start, since=since)
+    if container.startswith("~"):
+        await state.maybe_refresh("containers")
+    resolved = _resolve_container_token(container, state.get_cached("containers"))
+    lines = await _get_log_lines(state, resolved, refresh=refresh, since=since)
+    msg, keyboard, _ = _render_logs_page(resolved, lines, start, since=since)
     await safe_edit_message_text(
         query,
         view.truncate_html(msg, 4000),
@@ -269,27 +293,27 @@ async def handle_dlogs_page(
 async def handle_dhealth_callback(query, context, container: str) -> None:
     state: BotState = get_state(context.application)
     await state.maybe_refresh("containers")
-    if state.get_cached("containers") and container not in state.get_cached(
-        "containers"
-    ):
-        await query.message.reply_text(f"❌ Unknown container: {container}")
+    cached = state.get_cached("containers")
+    resolved = _resolve_container_token(container, cached)
+    if cached and resolved not in cached:
+        await query.message.reply_text(f"❌ Unknown container: {resolved}")
         return
-    msg = await services.healthcheck_container(container)
+    msg = await services.healthcheck_container(resolved)
     await query.message.reply_text(view.pre(msg), parse_mode=ParseMode.HTML)
 
 
 async def handle_dstats_callback(query, context, container: str) -> None:
     state: BotState = get_state(context.application)
     await state.maybe_refresh("containers")
-    if state.get_cached("containers") and container not in state.get_cached(
-        "containers"
-    ):
-        await query.message.reply_text(f"❌ Unknown container: {container}")
+    cached = state.get_cached("containers")
+    resolved = _resolve_container_token(container, cached)
+    if cached and resolved not in cached:
+        await query.message.reply_text(f"❌ Unknown container: {resolved}")
         return
     stats = await services.container_stats_rich()
-    target_stats = [s for s in stats if s["name"] == container]
+    target_stats = [s for s in stats if s["name"] == resolved]
     if not target_stats:
-        msg = f"Stats for {container} not found."
+        msg = f"Stats for {resolved} not found."
     else:
         msg = view.render_container_stats(target_stats)
     await query.message.reply_text(msg, parse_mode=ParseMode.HTML)
@@ -349,8 +373,12 @@ async def handle_dlogs_list(query, context, page: int) -> None:
 
 async def handle_dlogs_file(query, context, container: str, since: int | None) -> None:
     await query.answer("Fetching log file...")
+    state: BotState = get_state(context.application)
+    if container.startswith("~"):
+        await state.maybe_refresh("containers")
+    resolved = _resolve_container_token(container, state.get_cached("containers"))
     try:
-        raw_logs = await services.get_container_logs_full(container, since=since)
+        raw_logs = await services.get_container_logs_full(resolved, since=since)
     except Exception as e:
         await query.message.reply_text(f"❌ Failed to fetch logs: {e}")
         return
@@ -360,9 +388,9 @@ async def handle_dlogs_file(query, context, container: str, since: int | None) -
         return
 
     payload = raw_logs.encode(errors="replace")
-    filename = f"{container}-logs.txt"
+    filename = f"{resolved}-logs.txt"
     if since:
-        filename = f"{container}-logs-since-{since}.txt"
+        filename = f"{resolved}-logs-since-{since}.txt"
 
     file_obj = io.BytesIO(payload)
     file_obj.name = filename

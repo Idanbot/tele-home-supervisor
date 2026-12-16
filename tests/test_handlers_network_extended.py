@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from conftest import DummyContext, DummyUpdate
 
-from tele_home_supervisor.handlers import network
+from tele_home_supervisor.handlers import network, network_scan, network_wol
 from tele_home_supervisor.handlers.common import get_state
 from tele_home_supervisor.models.managed_host import ManagedHost
 from tele_home_supervisor.models.network_inventory import (
@@ -21,7 +21,7 @@ async def allow_guard(update, context):
 
 @pytest.mark.asyncio
 async def test_netinventory_renders_disabled_pending_and_summary(monkeypatch):
-    monkeypatch.setattr(network, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(network_scan, "guard_sensitive", allow_guard)
     update = DummyUpdate(chat_id=1, user_id=1)
     context = DummyContext()
 
@@ -63,6 +63,7 @@ async def test_netinventory_renders_disabled_pending_and_summary(monkeypatch):
 @pytest.mark.asyncio
 async def test_traceroute_speedtest_and_shutdown_paths(monkeypatch):
     monkeypatch.setattr(network, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(network_wol, "guard_sensitive", allow_guard)
     monkeypatch.setattr(
         network.services,
         "traceroute_host",
@@ -75,9 +76,9 @@ async def test_traceroute_speedtest_and_shutdown_paths(monkeypatch):
         AsyncMock(return_value="Size: 1.0MB\nTime: 1.00s\nRate: 8.00 Mb/s"),
     )
     monkeypatch.setattr(network.view, "render_speedtest_chart", lambda mbps: None)
-    monkeypatch.setattr(network, "_ping_once", AsyncMock(return_value=True))
+    monkeypatch.setattr(network_wol, "_ping_once", AsyncMock(return_value=True))
     monkeypatch.setattr(
-        network,
+        network_wol,
         "_resolve_shutdown_request",
         lambda target: network._ResolvedShutdownRequest(
             ok=True,
@@ -87,7 +88,7 @@ async def test_traceroute_speedtest_and_shutdown_paths(monkeypatch):
         ),
     )
     monkeypatch.setattr(network.cli, "run_cmd", AsyncMock(return_value=(0, "ok", "")))
-    monkeypatch.setattr(network, "_schedule_power_state_watch", Mock())
+    monkeypatch.setattr(network_wol, "_schedule_power_state_watch", Mock())
 
     update = DummyUpdate(chat_id=1, user_id=1)
     context = DummyContext(args=["example.com", "5"])
@@ -142,7 +143,7 @@ def test_wol_resolution_helpers(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cmd_scanmac_validation_and_usage(monkeypatch):
-    monkeypatch.setattr(network, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(network_scan, "guard_sensitive", allow_guard)
     update = DummyUpdate(chat_id=1, user_id=1)
 
     # 1. No args -> usage
@@ -178,7 +179,7 @@ async def test_cmd_scanmac_validation_and_usage(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cmd_scanmac_found_and_not_found(monkeypatch):
-    monkeypatch.setattr(network, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(network_scan, "guard_sensitive", allow_guard)
     update = DummyUpdate(chat_id=1, user_id=1)
     context = DummyContext(args=["AA:BB:CC:DD:EE:FF", "192.168.1.0/24"])
 
@@ -273,7 +274,7 @@ async def test_cmd_scanmac_found_and_not_found(monkeypatch):
         recorded.append((cmd, desc, str(exc)))
         await edit_fn(f"Error: {exc}")
 
-    monkeypatch.setattr(network, "record_error", fake_record_error)
+    monkeypatch.setattr(network_scan, "record_error", fake_record_error)
     update4 = DummyUpdate(chat_id=1, user_id=1)
     context4 = DummyContext(args=["AA:BB:CC:DD:EE:FF", "192.168.1.0/24"])
     await network.cmd_scanmac(update4, context4)

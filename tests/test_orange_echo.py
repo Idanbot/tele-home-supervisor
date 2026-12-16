@@ -7,7 +7,7 @@ import pytest
 from conftest import DummyContext, DummyMessage, DummyUpdate
 
 from tele_home_supervisor import config
-from tele_home_supervisor.handlers import ai
+from tele_home_supervisor.handlers import ai_cloudflare as ai
 from tele_home_supervisor.orange_echo import (
     GeneratedImage,
     OrangeEchoClient,

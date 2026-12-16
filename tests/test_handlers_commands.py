@@ -6,7 +6,7 @@ import pytest
 from conftest import DummyContext, DummyUpdate
 
 from tele_home_supervisor import config
-from tele_home_supervisor.handlers import docker, network, system
+from tele_home_supervisor.handlers import docker, network, network_wol, system
 from tele_home_supervisor.models.managed_host import ManagedHost
 
 
@@ -232,7 +232,7 @@ class TestNetworkHandlers:
         async def fake_send(mac: str, *, broadcast_ips: list[str], port: int) -> None:
             packets.append((mac, broadcast_ips, port))
 
-        monkeypatch.setattr(network, "guard_sensitive", mock_guard)
+        monkeypatch.setattr(network_wol, "guard_sensitive", mock_guard)
         monkeypatch.setattr(
             config,
             "default_managed_host",
@@ -245,8 +245,8 @@ class TestNetworkHandlers:
             ),
         )
         monkeypatch.setattr(config, "get_managed_host", lambda value: None)
-        monkeypatch.setattr(network, "_send_wol_packet", fake_send)
-        monkeypatch.setattr(network, "_schedule_power_state_watch", fake_schedule)
+        monkeypatch.setattr(network_wol, "_send_wol_packet", fake_send)
+        monkeypatch.setattr(network_wol, "_schedule_power_state_watch", fake_schedule)
 
         update = DummyUpdate(chat_id=123, user_id=123)
         context = DummyContext(args=[])
@@ -264,10 +264,10 @@ class TestNetworkHandlers:
         async def mock_guard(update, context):
             return True
 
-        monkeypatch.setattr(network, "guard_sensitive", mock_guard)
+        monkeypatch.setattr(network_wol, "guard_sensitive", mock_guard)
         monkeypatch.setattr(config, "default_managed_host", lambda: None)
         monkeypatch.setattr(config, "get_managed_host", lambda value: None)
-        monkeypatch.setattr(network, "_resolve_mac_from_arp", lambda ip: None)
+        monkeypatch.setattr(network_wol, "_resolve_mac_from_arp", lambda ip: None)
 
         update = DummyUpdate(chat_id=123, user_id=123)
         context = DummyContext(args=["192.168.1.10"])
@@ -288,7 +288,7 @@ class TestNetworkHandlers:
         def fake_schedule(context, *, chat_id: int, host: str, online: bool) -> None:
             scheduled.append((host, online))
 
-        monkeypatch.setattr(network, "guard_sensitive", mock_guard)
+        monkeypatch.setattr(network_wol, "guard_sensitive", mock_guard)
         monkeypatch.setattr(
             config,
             "default_managed_host",
@@ -301,7 +301,7 @@ class TestNetworkHandlers:
             ),
         )
         monkeypatch.setattr(config, "get_managed_host", lambda value: None)
-        monkeypatch.setattr(network, "_schedule_power_state_watch", fake_schedule)
+        monkeypatch.setattr(network_wol, "_schedule_power_state_watch", fake_schedule)
 
         with patch(
             "tele_home_supervisor.handlers.network.cli.run_cmd",
@@ -358,7 +358,7 @@ class TestNetworkHandlers:
 
         packets: list[tuple[str, list[str], int]] = []
 
-        monkeypatch.setattr(network, "guard_sensitive", mock_guard)
+        monkeypatch.setattr(network_wol, "guard_sensitive", mock_guard)
         monkeypatch.setattr(config, "default_managed_host", lambda: None)
         monkeypatch.setattr(
             config,
@@ -377,7 +377,7 @@ class TestNetworkHandlers:
             ),
         )
         monkeypatch.setattr(
-            network,
+            network_wol,
             "_schedule_power_state_watch",
             lambda context, *, chat_id, host, online: None,
         )
@@ -385,7 +385,7 @@ class TestNetworkHandlers:
         async def fake_send(mac: str, *, broadcast_ips: list[str], port: int) -> None:
             packets.append((mac, broadcast_ips, port))
 
-        monkeypatch.setattr(network, "_send_wol_packet", fake_send)
+        monkeypatch.setattr(network_wol, "_send_wol_packet", fake_send)
 
         update = DummyUpdate(chat_id=123, user_id=123)
         context = DummyContext(args=["pc"])
@@ -403,7 +403,7 @@ class TestNetworkHandlers:
         async def mock_guard(update, context):
             return True
 
-        monkeypatch.setattr(network, "guard_sensitive", mock_guard)
+        monkeypatch.setattr(network_wol, "guard_sensitive", mock_guard)
         monkeypatch.setattr(config, "default_managed_host", lambda: None)
         monkeypatch.setattr(config, "get_managed_host", lambda value: None)
         monkeypatch.setattr(

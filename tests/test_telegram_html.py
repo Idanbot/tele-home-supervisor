@@ -17,6 +17,7 @@ from tele_home_supervisor.handlers import (
     docker,
     meta,
     network,
+    network_wol,
     system,
     torrents,
 )
@@ -256,7 +257,7 @@ async def test_cmd_wol_and_wolshutdown_errors_use_valid_html(monkeypatch) -> Non
     async def allow(_update, _context):
         return True
 
-    monkeypatch.setattr(network, "guard_sensitive", allow)
+    monkeypatch.setattr(network_wol, "guard_sensitive", allow)
     monkeypatch.setattr(config, "WOL_TARGET_IP", "")
     monkeypatch.setattr(config, "WOL_TARGET_MAC", "")
     monkeypatch.setattr(config, "WOL_SSH_TARGET", "")

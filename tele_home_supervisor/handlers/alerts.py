@@ -105,11 +105,7 @@ async def cmd_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if action in {"status", "list"}:
         # Send chart image with rules and recent alerts
         rules = state.alert_rules_for_chat(chat_id)
-        alert_history = (
-            state.get_alert_history(chat_id)
-            if hasattr(state, "get_alert_history")
-            else []
-        )
+        alert_history = state.get_alert_history(chat_id)
         chart = view.render_alerts_chart(alert_history, rules)
         if chart:
             await tracked_reply_photo(

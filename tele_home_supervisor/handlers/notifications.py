@@ -248,31 +248,44 @@ async def cmd_gogfree_now(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     msg = await update.message.reply_text("🔄 Fetching GOG free games...")
+    msg_deleted = False
 
     try:
         message, image_urls = await scheduled_fetchers.fetch_gog_free_games()
 
-        # Delete the "fetching" message
-        await msg.delete()
-
         # Send as photo with caption if image available, otherwise text
         if image_urls:
-            state: BotState = get_state(context.application)
-            await tracked_reply_photo(
-                update.message,
-                state,
-                photo=image_urls[0],
-                caption=message,
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await update.message.reply_text(
-                message,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
-            )
+            try:
+                await msg.delete()
+                msg_deleted = True
+                state: BotState = get_state(context.application)
+                await tracked_reply_photo(
+                    update.message,
+                    state,
+                    photo=image_urls[0],
+                    caption=message,
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+            except Exception as img_err:
+                logger.warning(
+                    "Failed to send GOG free games image, falling back to text: %s",
+                    img_err,
+                )
+
+        if not msg_deleted:
+            await msg.delete()
+            msg_deleted = True
+        await update.message.reply_text(
+            message,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
     except Exception as e:
-        await msg.edit_text(f"❌ Error: {e}")
+        if msg_deleted:
+            await update.message.reply_text(f"❌ Error: {e}")
+        else:
+            await msg.edit_text(f"❌ Error: {e}")
 
 
 async def cmd_humblefree_now(
@@ -283,31 +296,44 @@ async def cmd_humblefree_now(
         return
 
     msg = await update.message.reply_text("🔄 Fetching game giveaways...")
+    msg_deleted = False
 
     try:
         message, image_urls = await scheduled_fetchers.fetch_humble_free_games()
 
-        # Delete the "fetching" message
-        await msg.delete()
-
         # Send as photo with caption if image available, otherwise text
         if image_urls:
-            state: BotState = get_state(context.application)
-            await tracked_reply_photo(
-                update.message,
-                state,
-                photo=image_urls[0],
-                caption=message,
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await update.message.reply_text(
-                message,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
-            )
+            try:
+                await msg.delete()
+                msg_deleted = True
+                state: BotState = get_state(context.application)
+                await tracked_reply_photo(
+                    update.message,
+                    state,
+                    photo=image_urls[0],
+                    caption=message,
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+            except Exception as img_err:
+                logger.warning(
+                    "Failed to send game giveaways image, falling back to text: %s",
+                    img_err,
+                )
+
+        if not msg_deleted:
+            await msg.delete()
+            msg_deleted = True
+        await update.message.reply_text(
+            message,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
     except Exception as e:
-        await msg.edit_text(f"❌ Error: {e}")
+        if msg_deleted:
+            await update.message.reply_text(f"❌ Error: {e}")
+        else:
+            await msg.edit_text(f"❌ Error: {e}")
 
 
 def build_intel_settings_view(
