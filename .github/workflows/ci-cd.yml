@@ -196,6 +196,7 @@ jobs:
           ALLOWED_CHAT_IDS: "123"
           MEDIA_PATH: ${{ runner.temp }}/telebot-media
           THERMAL_PATH: ${{ runner.temp }}/telebot-thermal
+          HOST_ARP_PATH: ${{ runner.temp }}/telebot-arp
           WRITE_SMOKE_CODE: >-
             from tele_home_supervisor.models import database;
             from tele_home_supervisor.models.bot_state import BotState;
@@ -221,6 +222,9 @@ jobs:
           set -euo pipefail
           mkdir -p "$MEDIA_PATH" "$THERMAL_PATH"
           printf '42000\n' > "$THERMAL_PATH/temp"
+          printf '%s\n' \
+            'IP address HW type Flags HW address Mask Device' \
+            > "$HOST_ARP_PATH"
           network_created=false
           if ! docker network inspect bit-net >/dev/null 2>&1; then
             docker network create bit-net >/dev/null

@@ -293,3 +293,31 @@ async def test_find_device_by_mac_via_arp(monkeypatch, tmp_path: Path):
     assert dev is not None
     assert dev.ip == "192.168.1.50"
     assert dev.mac == "aa:bb:cc:dd:ee:ff"
+
+
+def test_read_arp_table_handles_header_only_stub(tmp_path: Path) -> None:
+    arp_file = tmp_path / "arp"
+    arp_file.write_text(
+        "IP address       HW type     Flags       HW address            Mask     Device\n",
+        encoding="utf-8",
+    )
+    assert network_inventory.read_arp_table(str(arp_file)) == {}
+
+
+def test_ci_compose_smoke_overrides_all_host_bind_mounts() -> None:
+    import re
+
+    repo_root = Path(__file__).resolve().parent.parent
+    compose_text = (repo_root / "docker-compose.yml").read_text(encoding="utf-8")
+    workflow_text = (repo_root / ".github/workflows/ci-cd.yml").read_text(
+        encoding="utf-8"
+    )
+
+    mount_vars = set(
+        re.findall(r"\$\{([A-Z0-9_]+_PATH):-[^}]+\}:/[^:\n]+", compose_text)
+    )
+    assert {"MEDIA_PATH", "THERMAL_PATH", "HOST_ARP_PATH"} <= mount_vars
+    for var in mount_vars:
+        assert f"{var}:" in workflow_text, (
+            f"CI migration smoke step must override {var} so runner host paths are not required"
+        )
