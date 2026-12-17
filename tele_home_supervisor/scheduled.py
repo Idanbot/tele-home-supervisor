@@ -303,6 +303,7 @@ async def _fetch_epic_free_games_uncached() -> tuple[str, list[str]]:
 async def fetch_hackernews_stories(limit: int = 10) -> list[dict[str, Any]]:
     """Fetch structured top stories from Hacker News."""
     client = _get_client()
+    sem = asyncio.Semaphore(5)
     last_error = None
     for attempt in range(2):
         try:
@@ -311,18 +312,17 @@ async def fetch_hackernews_stories(limit: int = 10) -> list[dict[str, Any]]:
             response.raise_for_status()
             story_ids = response.json()[:limit]
 
-            stories: list[dict[str, Any]] = []
-            for story_id in story_ids:
+            async def _fetch_story(story_id: int) -> dict[str, Any] | None:
                 story_url = (
                     f"https://hacker-news.firebaseio.com/v0/item/{story_id}.json"
                 )
-                try:
-                    story_response = await client.get(story_url)
-                    story_response.raise_for_status()
-                    story_data = story_response.json()
-                    if story_data:
-                        stories.append(
-                            {
+                async with sem:
+                    try:
+                        story_response = await client.get(story_url)
+                        story_response.raise_for_status()
+                        story_data = story_response.json()
+                        if story_data:
+                            return {
                                 "title": story_data.get("title", "No title"),
                                 "url": story_data.get(
                                     "url",
@@ -331,10 +331,14 @@ async def fetch_hackernews_stories(limit: int = 10) -> list[dict[str, Any]]:
                                 "score": story_data.get("score", 0),
                                 "comments": story_data.get("descendants", 0),
                             }
-                        )
-                except Exception:
-                    logger.warning("Failed to fetch HN story %s", story_id)
-                    continue
+                    except Exception:
+                        logger.warning("Failed to fetch HN story %s", story_id)
+                return None
+
+            fetched = await asyncio.gather(
+                *(_fetch_story(story_id) for story_id in story_ids)
+            )
+            stories = [story for story in fetched if story is not None]
 
             if not stories:
                 return []
@@ -656,35 +660,24 @@ async def build_combined_game_offers(limit_steam: int = 5) -> tuple[str, str | N
     sections: list[str] = []
     epic_image: str | None = None
 
-    try:
-        epic_msg, epic_images = await fetch_epic_free_games()
-        if epic_msg:
-            sections.append(epic_msg)
-        if epic_images:
-            epic_image = epic_images[0]
-    except Exception:
-        logger.exception("Failed to include Epic section")
+    results = await asyncio.gather(
+        fetch_epic_free_games(),
+        fetch_steam_free_games(limit_steam),
+        fetch_gog_free_games(),
+        fetch_humble_free_games(),
+        return_exceptions=True,
+    )
 
-    try:
-        steam_msg, _ = await fetch_steam_free_games(limit_steam)
-        if steam_msg:
-            sections.append(steam_msg)
-    except Exception:
-        logger.exception("Failed to include Steam section")
-
-    try:
-        gog_msg, _ = await fetch_gog_free_games()
-        if gog_msg:
-            sections.append(gog_msg)
-    except Exception:
-        logger.exception("Failed to include GOG section")
-
-    try:
-        humble_msg, _ = await fetch_humble_free_games()
-        if humble_msg:
-            sections.append(humble_msg)
-    except Exception:
-        logger.exception("Failed to include Humble section")
+    labels = ("Epic", "Steam", "GOG", "Humble")
+    for label, result in zip(labels, results, strict=True):
+        if isinstance(result, BaseException):
+            logger.error("Failed to include %s section", label, exc_info=result)
+            continue
+        msg, images = result
+        if msg:
+            sections.append(msg)
+        if label == "Epic" and images:
+            epic_image = images[0]
 
     if not sections:
         return ("🎮 <b>Game Offers</b>\n\nNo current free offers found.", None)

@@ -11,11 +11,13 @@ import io
 import re
 import time
 from collections.abc import Mapping
+from functools import lru_cache
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
 
+@lru_cache(maxsize=1)
 def _get_fonts() -> tuple[Any, Any, Any, Any]:
     """Load fonts with fallback to default."""
     try:

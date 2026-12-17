@@ -17,7 +17,7 @@ import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Callable
-from typing import TypedDict
+from typing import Any, TypedDict
 from urllib.parse import quote, unquote
 
 import httpx
@@ -592,6 +592,27 @@ class X1337Source(TorrentSource):
             )
         return results
 
+    async def _resolve_detail_magnets(
+        self, partial_results: list[dict[str, Any]], *, max_concurrency: int = 4
+    ) -> list[TorrentResult]:
+        sem = asyncio.Semaphore(max_concurrency)
+
+        async def _fetch_one(item: dict[str, Any]) -> TorrentResult | None:
+            async with sem:
+                magnet = await self._get_magnet_from_detail_page(item["detail_url"])
+                if not magnet:
+                    return None
+                return TorrentResult(
+                    name=item["name"],
+                    magnet=magnet,
+                    seeders=item["seeders"],
+                    leechers=item["leechers"],
+                    source=self.name,
+                )
+
+        fetched = await asyncio.gather(*(_fetch_one(item) for item in partial_results))
+        return [res for res in fetched if res is not None]
+
     async def search(
         self, query: str, debug_sink: Callable | None = None
     ) -> list[TorrentResult]:
@@ -609,20 +630,7 @@ class X1337Source(TorrentSource):
             partial_results = sorted(
                 partial_results, key=lambda r: r["seeders"], reverse=True
             )[:10]
-            results: list[TorrentResult] = []
-            for item in partial_results:
-                magnet = await self._get_magnet_from_detail_page(item["detail_url"])
-                if magnet:
-                    results.append(
-                        TorrentResult(
-                            name=item["name"],
-                            magnet=magnet,
-                            seeders=item["seeders"],
-                            leechers=item["leechers"],
-                            source=self.name,
-                        )
-                    )
-            return results
+            return await self._resolve_detail_magnets(partial_results)
         except Exception as exc:
             logger.debug("1337x search failed: %s", exc)
             if debug_sink:
@@ -652,20 +660,7 @@ class X1337Source(TorrentSource):
             if "just a moment" in html_text.lower() or "cf-chl" in html_text.lower():
                 raise RuntimeError("1337x blocked by Cloudflare")
             partial_results = self._parse_search_results(html_text)[:10]
-            results: list[TorrentResult] = []
-            for item in partial_results:
-                magnet = await self._get_magnet_from_detail_page(item["detail_url"])
-                if magnet:
-                    results.append(
-                        TorrentResult(
-                            name=item["name"],
-                            magnet=magnet,
-                            seeders=item["seeders"],
-                            leechers=item["leechers"],
-                            source=self.name,
-                        )
-                    )
-            return results
+            return await self._resolve_detail_magnets(partial_results)
         except Exception as exc:
             logger.debug("1337x top failed: %s", exc)
             if debug_sink:

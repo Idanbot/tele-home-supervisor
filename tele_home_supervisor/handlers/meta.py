@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import math
@@ -459,7 +460,7 @@ async def cmd_metrics(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     metrics = state.command_metrics
 
     # Generate chart image
-    chart = view.render_metrics_chart(metrics)
+    chart = await asyncio.to_thread(view.render_metrics_chart, metrics)
     if chart:
         caption = view.render_command_metrics(metrics)
         # Truncate caption if too long for photo caption (1024 chars)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 
 from telegram import Update
@@ -43,7 +44,7 @@ async def cmd_audit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     # Send chart image if available
-    chart = view.render_audit_chart(entries)
+    chart = await asyncio.to_thread(view.render_audit_chart, entries)
     if chart:
         await tracked_reply_photo(
             update.message, state, photo=chart, caption="Audit Log"

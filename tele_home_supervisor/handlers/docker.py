@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -173,7 +174,7 @@ async def cmd_dstats_rich(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     # Send chart image if available
-    chart = view.render_docker_stats_chart(stats)
+    chart = await asyncio.to_thread(view.render_docker_stats_chart, stats)
     if chart:
         state, _ = get_state_and_recorder(context)
         await tracked_reply_photo(

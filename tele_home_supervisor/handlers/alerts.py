@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 
@@ -106,7 +107,7 @@ async def cmd_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         # Send chart image with rules and recent alerts
         rules = state.alert_rules_for_chat(chat_id)
         alert_history = state.get_alert_history(chat_id)
-        chart = view.render_alerts_chart(alert_history, rules)
+        chart = await asyncio.to_thread(view.render_alerts_chart, alert_history, rules)
         if chart:
             await tracked_reply_photo(
                 update.message, state, photo=chart, caption="Alert Dashboard"

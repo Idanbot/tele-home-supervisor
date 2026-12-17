@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 from typing import Any
@@ -67,7 +68,7 @@ async def cmd_torrent_status(
     torrents = await services.get_torrent_list()
 
     # Send chart image if available
-    chart = view.render_torrent_chart(torrents)
+    chart = await asyncio.to_thread(view.render_torrent_chart, torrents)
     if chart:
         state = get_state(context.application)
         await tracked_reply_photo(

@@ -7,6 +7,7 @@ here for backward compatibility.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import re
@@ -172,7 +173,7 @@ async def cmd_traceroute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             hops.append({"hop": hop_num, "ip": ip, "hostname": "", "rtt": rtt})
 
     if hops:
-        chart = view.render_traceroute_chart(hops)
+        chart = await asyncio.to_thread(view.render_traceroute_chart, hops)
         if chart:
             state = get_state(context.application)
             await tracked_reply_photo(
@@ -208,7 +209,7 @@ async def cmd_speedtest(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     mbps_match = re.search(r"Rate:\s*([0-9.]+)\s*Mb/s", result)
     if mbps_match:
         download_mbps = float(mbps_match.group(1))
-        chart = view.render_speedtest_chart(download_mbps)
+        chart = await asyncio.to_thread(view.render_speedtest_chart, download_mbps)
         if chart:
             state = get_state(context.application)
             await tracked_reply_photo(

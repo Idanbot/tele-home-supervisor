@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import time
@@ -141,7 +142,7 @@ async def cmd_health(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     msg = f"{msg}\n\n{view.render_command_metrics(metrics)}"
 
     # Send chart image if available
-    chart = view.render_health_chart(data)
+    chart = await asyncio.to_thread(view.render_health_chart, data)
     if chart:
         state = get_state(context.application)
         await tracked_reply_photo(
