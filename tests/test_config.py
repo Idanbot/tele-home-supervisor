@@ -43,6 +43,8 @@ def test_settings_defaults():
         assert settings.INTEL_RECIPIENT_NAME == "Idan"
         assert len(settings.INTEL_WEATHER_LOCATIONS) == 3
         assert settings.TORRENT_SAVE_PATHS == ["/downloads"]
+        assert settings.WIFI_GUEST_SSID == ""
+        assert settings.WIFI_GUEST_PASSWORD == ""
 
 
 def test_torrent_save_paths_parsing():

@@ -245,6 +245,8 @@ Orange Echo Worker to enable the selected model and accent.
 | `MEDIA_PATH` | `/srv/media` | Host media directory mounted read-only at `/srv/media`. |
 | `THERMAL_PATH` | `/sys/class/thermal/thermal_zone0` | Host thermal sensor path mounted read-only at `/host_thermal`. |
 | `SHOW_WAN` | `false` | Set to `true` to show public IP in `/health`. |
+| `WIFI_GUEST_SSID` | `` | Guest network name; lets `/wifiqr` run with no arguments. |
+| `WIFI_GUEST_PASSWORD` | `` | Guest network password for `/wifiqr`. |
 | `LOG_LEVEL` | `DEBUG` | logging verbosity. |
 | `LOG_FORMAT` | `text` | set to `json` for structured logging. |
 
@@ -317,7 +319,7 @@ unchanged as rollback copies.
 | `/dns <name>` | DNS lookup |
 | `/traceroute <host> [max_hops]` | trace network route |
 | `/speedtest [MB]` | quick download speed test |
-| `/wifiqr <ssid> [password]` | generate WiFi QR code |
+| `/wifiqr <ssid> [password]` | generate WiFi QR code (no arguments uses the configured guest network; the password is embedded in the QR code and never echoed as text) |
 | `/wol [host|mac|ip]` | send Wake-on-LAN packet and watch for ping response |
 | `/wolshutdown [host|ip]` | run configured remote shutdown and watch for ping failure |
 | `/netinventory [history [ip]]` | show the latest LAN inventory or retained scan history |

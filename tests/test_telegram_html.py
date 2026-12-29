@@ -244,7 +244,10 @@ async def test_cmd_wifiqr_escapes_html_and_preserves_password_spaces(
     assert upd.message.photo_kwargs[0].get("parse_mode") == ParseMode.HTML
     assert_valid_telegram_html(caption, max_len=1024)
     assert "Home&lt;Net&gt;&amp;5G" in caption
-    assert "my sec&lt;ret&gt; &amp; pass" in caption
+    # The password lives only inside the QR image, never in the caption.
+    assert "sec&lt;ret&gt;" not in caption
+    assert "my sec" not in caption
+    assert "Password included" in caption
 
 
 # ---------------------------------------------------------------------------

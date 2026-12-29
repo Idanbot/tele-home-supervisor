@@ -60,12 +60,19 @@ async def cmd_wifiqr(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
 
     args = context.args
-    if not args:
-        await update.message.reply_text("Usage: /wifiqr <ssid> [password]")
+    if args:
+        ssid = args[0]
+        password = " ".join(args[1:]) if len(args) > 1 else ""
+    elif config.WIFI_GUEST_SSID:
+        # Configured guest network: the password never has to be typed in chat.
+        ssid = config.WIFI_GUEST_SSID
+        password = config.WIFI_GUEST_PASSWORD
+    else:
+        await update.message.reply_text(
+            "Usage: /wifiqr <ssid> [password] (or set WIFI_GUEST_SSID)"
+        )
         return
 
-    ssid = args[0]
-    password = " ".join(args[1:]) if len(args) > 1 else ""
     set_audit_target(context, ssid)
     # "T" parameter: WPA, WEP, or nopass
     auth_type = "WPA" if password else "nopass"
@@ -93,9 +100,10 @@ async def cmd_wifiqr(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         img.save(bio, "PNG")
         bio.seek(0)
 
+        # The password is embedded in the QR code; it is never echoed as text.
         caption = f"WiFi: {view.code(ssid)}"
         if password:
-            caption += f"\nPassword: {view.code(password)}"
+            caption += "\n🔒 Password included in the QR code."
         caption = view.truncate_html(caption, 1000)
 
         state = get_state(context.application)

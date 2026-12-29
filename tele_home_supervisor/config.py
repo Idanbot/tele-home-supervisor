@@ -368,6 +368,10 @@ def _cached_get_settings() -> Settings:
 
     data_dir = (os.environ.get("DATA_DIR") or "/app/data").strip() or "/app/data"
 
+    # Guest WiFi (used by /wifiqr so the password never has to be typed in chat)
+    wifi_guest_ssid = (os.environ.get("WIFI_GUEST_SSID") or "").strip()
+    wifi_guest_password = (os.environ.get("WIFI_GUEST_PASSWORD") or "").strip()
+
     docker_log_max_lines = _read_optional_int("DOCKER_LOG_MAX_LINES")
     if docker_log_max_lines is None or docker_log_max_lines <= 0:
         docker_log_max_lines = 5000
@@ -440,6 +444,8 @@ def _cached_get_settings() -> Settings:
         ORANGE_ECHO_BASE_URL=orange_echo_base_url,
         ORANGE_ECHO_API_KEY=orange_echo_api_key,
         DATA_DIR=data_dir,
+        WIFI_GUEST_SSID=wifi_guest_ssid,
+        WIFI_GUEST_PASSWORD=wifi_guest_password,
         DOCKER_LOG_MAX_LINES=docker_log_max_lines,
         DOCKER_LOG_MAX_BYTES=docker_log_max_bytes,
         TZ=tz_name,

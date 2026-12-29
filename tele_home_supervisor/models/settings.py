@@ -73,6 +73,10 @@ class Settings:
     # Storage
     DATA_DIR: str = "/app/data"
 
+    # Guest WiFi credentials for /wifiqr
+    WIFI_GUEST_SSID: str = ""
+    WIFI_GUEST_PASSWORD: str = ""
+
     # Docker logs
     DOCKER_LOG_MAX_LINES: int = 5000
     DOCKER_LOG_MAX_BYTES: int = 5 * 1024 * 1024

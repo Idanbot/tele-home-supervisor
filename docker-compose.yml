@@ -31,6 +31,8 @@ services:
       - TORRENT_SAVE_PATHS=${TORRENT_SAVE_PATHS:-/downloads}
       - WATCH_PATHS=${WATCH_PATHS:-/,/srv/media}
       - SHOW_WAN=${SHOW_WAN:-false}
+      - WIFI_GUEST_SSID=${WIFI_GUEST_SSID:-}
+      - WIFI_GUEST_PASSWORD=${WIFI_GUEST_PASSWORD:-}
       - TZ=${TZ:-Asia/Jerusalem}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - RATE_LIMIT_S=${RATE_LIMIT_S:-1.0}

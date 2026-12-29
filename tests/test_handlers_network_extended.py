@@ -117,6 +117,49 @@ async def test_cmd_traceroute_rejects_option_like_host_without_running_tool(
     traceroute.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_cmd_wifiqr_uses_configured_guest_network_and_hides_password(
+    monkeypatch,
+):
+    monkeypatch.setattr(network, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(network.config, "WIFI_GUEST_SSID", "Guest<Net>")
+    monkeypatch.setattr(network.config, "WIFI_GUEST_PASSWORD", "guest-secret")
+    captured: list[str] = []
+    real_make = network.qrcode.make
+
+    def spy_make(data: str):
+        captured.append(data)
+        return real_make(data)
+
+    monkeypatch.setattr(network.qrcode, "make", spy_make)
+
+    update = DummyUpdate(chat_id=1, user_id=1)
+    await network.cmd_wifiqr(update, DummyContext(args=[]))
+
+    assert captured == ["WIFI:S:Guest<Net>;T:WPA;P:guest-secret;;"]
+    assert len(update.message.photos) == 1
+    caption = update.message.photos[0][1]
+    assert "guest-secret" not in caption
+    assert "Guest&lt;Net&gt;" in caption
+    assert "Password included" in caption
+
+
+@pytest.mark.asyncio
+async def test_cmd_wifiqr_open_network_has_no_password_notice(monkeypatch):
+    monkeypatch.setattr(network, "guard_sensitive", allow_guard)
+
+    class FakeImage:
+        def save(self, bio, image_format):
+            bio.write(b"png")
+
+    monkeypatch.setattr(network.qrcode, "make", lambda data: FakeImage())
+
+    update = DummyUpdate(chat_id=1, user_id=1)
+    await network.cmd_wifiqr(update, DummyContext(args=["Cafe"]))
+
+    assert update.message.photos[0][1] == "WiFi: <code>Cafe</code>"
+
+
 def test_wol_resolution_helpers(monkeypatch):
     host = ManagedHost(
         name="pc",
