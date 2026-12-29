@@ -368,6 +368,7 @@ async def cmd_dinspect(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await update.message.reply_document(document=file_obj)
         return
     await update.message.reply_text(
-        f"{view.bold('Docker Inspect:')}\n{view.pre(payload)}",
+        f"{view.bold('Docker Inspect:')}\n{view.pre(payload)}\n"
+        "<i>Environment values and secret fields are redacted.</i>",
         parse_mode=ParseMode.HTML,
     )

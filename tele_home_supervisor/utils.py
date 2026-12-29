@@ -22,7 +22,7 @@ import docker
 import httpx
 import psutil
 
-from . import cli, config
+from . import cli, config, redaction
 
 if TYPE_CHECKING:
     from docker.client import DockerClient  # type: ignore
@@ -617,13 +617,15 @@ async def healthcheck_container(container_name: str) -> str:
 
 
 async def get_container_inspect(container_name: str) -> dict:
+    """Return ``docker inspect`` data with environment values and secrets redacted."""
+
     def _inspect():
         try:
             container = _get_docker_client().containers.get(container_name)
         except Exception as exc:
             raise RuntimeError(f"Error inspecting {container_name}: {exc}") from exc
         try:
-            return container.attrs
+            return redaction.redact_container_inspect(container.attrs)
         except Exception as exc:
             raise RuntimeError(
                 f"Error reading inspect data for {container_name}: {exc}"

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from conftest import DummyContext, DummyUpdate
@@ -131,6 +131,49 @@ async def test_docker_usage_error_and_large_inspect_paths(monkeypatch):
     assert "/dhealth" in replies
     assert "/dinspect" in replies
     assert docs and docs[0].name == "app-inspect.json"
+
+
+@pytest.mark.asyncio
+async def test_dinspect_never_exports_env_secrets(monkeypatch):
+    monkeypatch.setattr(docker, "guard_sensitive", allow_guard)
+    container = Mock()
+    container.attrs = {
+        "Name": "/app",
+        "Config": {"Env": ["TZ=UTC", "BOT_TOKEN=123:abc", "QBT_PASS=hunter2"]},
+    }
+    client = Mock()
+    client.containers.get.return_value = container
+    monkeypatch.setattr("tele_home_supervisor.utils.client", client)
+
+    update = DummyUpdate(chat_id=1, user_id=1)
+    docs = []
+
+    async def reply_document(document, **kwargs):
+        docs.append(document)
+
+    update.message.reply_document = reply_document
+    context = DummyContext(args=["app"])
+    state = get_state(context.application)
+    state.caches["containers"] = CacheEntry(updated_at=999999999.0, items={"app"})
+
+    await docker.cmd_dinspect(update, context)
+
+    replies = "\n".join(update.message.replies)
+    assert "123:abc" not in replies
+    assert "hunter2" not in replies
+    assert "BOT_TOKEN=&lt;redacted&gt;" in replies
+    assert "TZ=UTC" in replies
+    assert "redacted" in replies
+    assert not docs
+
+    # Large inspect payloads are uploaded as a document; it must be redacted too.
+    container.attrs["Pad"] = "x" * 4000
+    await docker.cmd_dinspect(update, context)
+    assert docs and docs[0].name == "app-inspect.json"
+    payload = docs[0].read().decode()
+    assert "123:abc" not in payload
+    assert "hunter2" not in payload
+    assert "BOT_TOKEN=<redacted>" in payload
 
 
 def test_dlogs_arg_parsing_and_since_formats(monkeypatch):

@@ -301,7 +301,7 @@ unchanged as rollback copies.
 | Command | Description |
 | :--- | :--- |
 | `/docker` | list containers, status, ports |
-| `/dinspect <container>` | inspect container (JSON, file if large) |
+| `/dinspect <container>` | inspect (JSON, file if large); environment values and secret fields are redacted |
 | `/dockerstats` | CPU/MEM per running container |
 | `/dstatsrich` | detailed Docker stats (net/block IO) |
 | `/dlogs <container> [page] [--since <time>] [--file]` | container logs (default sends file; use page for pagination) |
