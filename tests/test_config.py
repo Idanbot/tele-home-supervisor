@@ -42,6 +42,21 @@ def test_settings_defaults():
         assert settings.TZ == "Asia/Jerusalem"
         assert settings.INTEL_RECIPIENT_NAME == "Idan"
         assert len(settings.INTEL_WEATHER_LOCATIONS) == 3
+        assert settings.TORRENT_SAVE_PATHS == ["/downloads"]
+
+
+def test_torrent_save_paths_parsing():
+    env = {
+        "TORRENT_SAVE_PATHS": "/media/torrents/, /downloads, relative/path, /a/../b",
+    }
+    with mock.patch.dict(os.environ, env, clear=True):
+        settings = config._read_settings()
+    # Trailing slashes are normalized, duplicates collapse, invalid entries are dropped.
+    assert settings.TORRENT_SAVE_PATHS == ["/media/torrents", "/downloads", "/b"]
+
+    with mock.patch.dict(os.environ, {"TORRENT_SAVE_PATHS": "relative"}, clear=True):
+        settings = config._read_settings()
+    assert settings.TORRENT_SAVE_PATHS == ["/downloads"]
 
 
 def test_settings_custom():

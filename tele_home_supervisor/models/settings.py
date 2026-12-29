@@ -24,6 +24,8 @@ class Settings:
     QBT_PASS: str
     QBT_TIMEOUT_S: float
     QBT_BAN_DURATION_S: float
+    # Absolute directory roots that /tadd may write to inside qBittorrent.
+    TORRENT_SAVE_PATHS: list[str]
     OLLAMA_HOST: str
     OLLAMA_ALLOWED_HOSTS: list[str]
     OLLAMA_MODEL: str

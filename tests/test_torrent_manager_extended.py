@@ -80,6 +80,46 @@ def test_add_magnet_extracts_display_name():
     ]
 
 
+def test_is_allowed_save_path_accepts_roots_and_subdirectories():
+    roots = ["/downloads", "/media/torrents"]
+
+    assert torrent.is_allowed_save_path("/downloads", roots)
+    assert torrent.is_allowed_save_path("/downloads/", roots)
+    assert torrent.is_allowed_save_path("/downloads/movies/2026", roots)
+    assert torrent.is_allowed_save_path("/media/torrents/../torrents/tv", roots)
+    assert torrent.is_allowed_save_path("/anything", ["/"])
+
+
+def test_is_allowed_save_path_rejects_escapes_and_malformed_paths():
+    roots = ["/downloads"]
+
+    assert not torrent.is_allowed_save_path("/downloads/../../etc", roots)
+    assert not torrent.is_allowed_save_path("/etc/passwd", roots)
+    # A sibling that merely shares a prefix is not inside the root.
+    assert not torrent.is_allowed_save_path("/downloads-backup/x", roots)
+    assert not torrent.is_allowed_save_path("downloads", roots)
+    assert not torrent.is_allowed_save_path("", roots)
+    assert not torrent.is_allowed_save_path("/downloads\x00", roots)
+    assert not torrent.is_allowed_save_path("/downloads", [])
+
+
+def test_add_magnet_rejects_save_path_outside_allowlist(monkeypatch):
+    client = FakeClient()
+    manager = manager_with(client)
+    monkeypatch.setattr(torrent.settings, "TORRENT_SAVE_PATHS", ["/downloads"])
+
+    result = manager.add_magnet("magnet:?xt=urn:btih:abc", "/etc/cron.d")
+
+    assert "not allowed" in result
+    assert client.added == []
+
+    accepted = manager.add_magnet("magnet:?xt=urn:btih:abc", "/downloads/music")
+    assert "Added to download queue" in accepted
+    assert client.added == [
+        {"urls": "magnet:?xt=urn:btih:abc", "save_path": "/downloads/music"}
+    ]
+
+
 def test_name_based_torrent_actions_and_previews():
     client = FakeClient([torrent_obj(), torrent_obj(name="Other", hash="222")])
     manager = manager_with(client)

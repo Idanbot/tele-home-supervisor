@@ -28,6 +28,7 @@ services:
       - QBT_PORT=${QBT_PORT}
       - QBT_USER=${QBT_USER}
       - QBT_PASS=${QBT_PASS}
+      - TORRENT_SAVE_PATHS=${TORRENT_SAVE_PATHS:-/downloads}
       - WATCH_PATHS=${WATCH_PATHS:-/,/srv/media}
       - SHOW_WAN=${SHOW_WAN:-false}
       - TZ=${TZ:-Asia/Jerusalem}

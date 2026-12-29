@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import posixpath
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,22 @@ def _split_paths(s: str) -> list[str]:
 
 def _split_csv(s: str) -> list[str]:
     return [p.strip() for p in (s or "").split(",") if p.strip()]
+
+
+DEFAULT_TORRENT_SAVE_PATHS = ["/downloads"]
+
+
+def _read_save_paths(raw: str, name: str) -> list[str]:
+    """Parse a CSV of absolute directory roots, dropping invalid entries."""
+    roots: list[str] = []
+    for part in _split_csv(raw):
+        if not part.startswith("/") or "\x00" in part or "\\" in part:
+            logger.warning("%s entry %r is not an absolute path; ignoring.", name, part)
+            continue
+        normalized = posixpath.normpath(part)
+        if normalized not in roots:
+            roots.append(normalized)
+    return roots
 
 
 def _strip_outer_quotes(value: str) -> str:
@@ -258,6 +275,9 @@ def _cached_get_settings() -> Settings:
     except Exception:
         qbt_timeout = 8.0
     qbt_ban_duration = _read_optional_float("QBT_BAN_DURATION_S", 300.0)
+    torrent_save_paths = _read_save_paths(
+        os.environ.get("TORRENT_SAVE_PATHS", ""), "TORRENT_SAVE_PATHS"
+    ) or list(DEFAULT_TORRENT_SAVE_PATHS)
 
     # Ollama
     ollama_host = os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
@@ -377,6 +397,7 @@ def _cached_get_settings() -> Settings:
         QBT_PASS=qbt_pass,
         QBT_TIMEOUT_S=qbt_timeout,
         QBT_BAN_DURATION_S=qbt_ban_duration,
+        TORRENT_SAVE_PATHS=torrent_save_paths,
         OLLAMA_HOST=ollama_host,
         OLLAMA_ALLOWED_HOSTS=ollama_allowed_hosts,
         OLLAMA_MODEL=ollama_model,

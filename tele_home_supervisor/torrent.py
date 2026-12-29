@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import html
 import logging
+import posixpath
 import threading
 import time
+from collections.abc import Sequence
 
 try:
     import qbittorrentapi
@@ -46,6 +48,26 @@ def fmt_bytes_compact_decimal(num_bytes: int) -> str:
     if unit_idx == 0:
         return f"{int(value)}{units[unit_idx]}"
     return f"{value:.1f}{units[unit_idx]}"
+
+
+def is_allowed_save_path(save_path: str, allowed_roots: Sequence[str]) -> bool:
+    """Return ``True`` when *save_path* is absolute and inside an allowed root.
+
+    Both sides are normalized first, so ``/downloads/../../etc`` and other
+    traversal attempts resolve to their real location before comparison.
+    """
+    candidate = (save_path or "").strip()
+    if not candidate.startswith("/") or "\x00" in candidate or "\\" in candidate:
+        return False
+    normalized = posixpath.normpath(candidate)
+    for root in allowed_roots:
+        raw = (root or "").strip()
+        if not raw.startswith("/"):
+            continue
+        base = posixpath.normpath(raw)
+        if normalized == base or normalized.startswith(base.rstrip("/") + "/"):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -182,8 +204,17 @@ class TorrentManager:
     def add_magnet(self, magnet_link: str, save_path: str = "/downloads") -> str:
         """Add a magnet link to qBittorrent.
 
-        The `save_path` must be valid inside the qBittorrent container.
+        The `save_path` must be valid inside the qBittorrent container and must
+        sit inside one of the ``TORRENT_SAVE_PATHS`` roots.
         """
+        if not is_allowed_save_path(save_path, settings.TORRENT_SAVE_PATHS):
+            logger.warning(
+                "Rejected torrent save_path outside TORRENT_SAVE_PATHS: %r", save_path
+            )
+            return (
+                "⛔ Save path is not allowed. Add it to <code>TORRENT_SAVE_PATHS</code> "
+                "to permit it."
+            )
         if self.qbt_client is None:
             ok = self.connect()
             if not ok:

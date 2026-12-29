@@ -91,6 +91,36 @@ async def test_torrent_add_subscribes(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_torrent_add_forwards_save_path_and_defaults_to_first_root(
+    monkeypatch,
+):
+    async def allow_guard(update, context):
+        return True
+
+    monkeypatch.setattr(torrents, "guard_sensitive", allow_guard)
+    monkeypatch.setattr(
+        torrents.config, "TORRENT_SAVE_PATHS", ["/media/torrents", "/downloads"]
+    )
+    calls = []
+
+    async def mock_add(magnet, save_path="/downloads"):
+        calls.append(save_path)
+        return "Torrent added"
+
+    monkeypatch.setattr(services, "torrent_add", mock_add)
+
+    await torrents.cmd_torrent_add(
+        DummyUpdate(chat_id=1), DummyContext(args=["magnet:?xt=urn:btih:1"])
+    )
+    await torrents.cmd_torrent_add(
+        DummyUpdate(chat_id=1),
+        DummyContext(args=["magnet:?xt=urn:btih:2", "/media/torrents/music"]),
+    )
+
+    assert calls == ["/media/torrents", "/media/torrents/music"]
+
+
+@pytest.mark.asyncio
 async def test_pb_add_callback_subscribes(monkeypatch):
     # Mock allowed
     def allow_guard(update):

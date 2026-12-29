@@ -145,6 +145,7 @@ user/chat identities. The schema migration runs automatically at startup.
 | `QBT_PORT` | qBittorrent WebUI port (default: `8080`). |
 | `QBT_USER` | qBittorrent username. |
 | `QBT_PASS` | qBittorrent password. |
+| `TORRENT_SAVE_PATHS` | Comma-separated directory roots that `/tadd` may write to inside qBittorrent (default: `/downloads`). Other paths are rejected. |
 | `TMDB_API_KEY` | API Key for Movie/TV metadata (The Movie Database). |
 
 Reddit briefings use public Old Reddit listings when accessible. If a listing
@@ -325,7 +326,7 @@ unchanged as rollback copies.
 
 | Command | Description |
 | :--- | :--- |
-| `/tadd <torrent> [save_path]` | add torrent (magnet/URL) |
+| `/tadd <torrent> [save_path]` | add torrent (magnet/URL); `save_path` must be inside `TORRENT_SAVE_PATHS` |
 | `/tstatus` | show torrent status |
 | `/tstop <torrent>` | pause torrent(s) by name |
 | `/tstart <torrent>` | resume torrent(s) by name |

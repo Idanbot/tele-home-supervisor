@@ -9,7 +9,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from .. import piratebay, services, torrentsources, view
+from .. import config, piratebay, services, torrentsources, view
 from ..background import ensure_started
 from ..state import BotState
 from .callbacks import build_torrent_keyboard, paginate_torrents
@@ -43,7 +43,9 @@ async def cmd_torrent_add(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await update.message.reply_text("Usage: /tadd <torrent> [save_path]")
         return
     torrent = context.args[0]
-    save_path = context.args[1] if len(context.args) > 1 else "/downloads"
+    save_path = (
+        context.args[1] if len(context.args) > 1 else config.TORRENT_SAVE_PATHS[0]
+    )
     set_audit_target(context, "torrent_add")
     res = await services.torrent_add(torrent, save_path)
 
