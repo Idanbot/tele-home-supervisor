@@ -273,7 +273,7 @@ unchanged as rollback copies.
 | `/start` | show help |
 | `/help` | this menu |
 | `/whoami` | show chat and user info |
-| `/auth <code>` | authorize sensitive commands for 7 days |
+| `/auth <code>` | authorize sensitive commands for 7 days (each code is accepted once) |
 | `/check_auth` | check auth status and time remaining |
 | `/auth_file` | show all persisted authenticated user IDs and expiry |
 | `/ban <user_id>` | owner-only persistent block for a user ID |

@@ -104,6 +104,9 @@ class BotState(
     auth_failures: dict[int, int] = field(default_factory=dict)
     auth_backoff_level: dict[int, int] = field(default_factory=dict)
     auth_cooldowns: dict[int, float] = field(default_factory=dict)
+    # Recently used TOTP codes per user (in memory only, see
+    # AuthStoreMixin.claim_totp_code) so an accepted code cannot be replayed.
+    auth_used_codes: dict[int, list[tuple[float, str]]] = field(default_factory=dict)
 
     command_metrics: dict[str, CommandMetrics] = field(default_factory=dict)
 

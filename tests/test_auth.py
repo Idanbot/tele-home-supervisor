@@ -1,5 +1,6 @@
 import time
 
+import pyotp
 import pytest
 from conftest import DummyContext, DummyUpdate
 
@@ -215,3 +216,87 @@ async def test_cmd_auth_exponential_backoff_cooldown_message(monkeypatch) -> Non
     assert update_third.message.replies == [
         "⏳ Too many failed auth attempts. Try again in 4h 0m."
     ]
+
+
+def test_claim_totp_code_makes_each_code_single_use_per_user():
+    state = BotState()
+    t0 = 1_000.0
+
+    assert state.claim_totp_code(1, "111111", now=t0) is True
+    # Same user, same code: replay.
+    assert state.claim_totp_code(1, "111111", now=t0 + 10) is False
+    # A different user shares the secret and may use the same code.
+    assert state.claim_totp_code(2, "111111", now=t0 + 10) is True
+    # A fresh code is accepted, and does not reopen the previous one.
+    assert state.claim_totp_code(1, "222222", now=t0 + 35) is True
+    assert state.claim_totp_code(1, "111111", now=t0 + 40) is False
+    assert state.claim_totp_code(1, "222222", now=t0 + 40) is False
+    # Outside the replay window the record is dropped.
+    assert state.claim_totp_code(1, "111111", now=t0 + 91) is True
+    assert state.claim_totp_code(2, "333333", now=t0 + 200) is True
+    assert 2 in state.auth_used_codes
+    # Raw codes are never stored.
+    assert "111111" not in str(state.auth_used_codes)
+
+
+def test_block_and_revoke_clear_used_totp_codes():
+    state = BotState()
+    assert state.claim_totp_code(7, "123456") is True
+    state.revoke_auth(7)
+    assert 7 not in state.auth_used_codes
+
+    assert state.claim_totp_code(8, "123456") is True
+    assert state.block_user(8) is True
+    assert 8 not in state.auth_used_codes
+
+
+def _real_totp_context(tmp_path, secret):
+    context = DummyContext(args=[])
+    state = BotState(_database_file=tmp_path / "state.sqlite3")
+    state._state_loaded = True
+    context.application.bot_data[BOT_STATE_KEY] = state
+    return pyotp.TOTP(secret), context
+
+
+@pytest.mark.asyncio
+async def test_cmd_auth_rejects_replayed_code(monkeypatch, tmp_path) -> None:
+    secret = pyotp.random_base32()
+    monkeypatch.setattr(config, "ALLOWED", {123})
+    monkeypatch.setattr(config, "BOT_AUTH_TOTP_SECRET", secret)
+    totp, context = _real_totp_context(tmp_path, secret)
+    code = totp.now()
+
+    context.args = [code]
+    first = DummyUpdate(chat_id=123, user_id=123)
+    await meta.cmd_auth(first, context)
+    assert first.message.replies == ["✅ Authorized for 7 days."]
+
+    replay = DummyUpdate(chat_id=123, user_id=123)
+    await meta.cmd_auth(replay, context)
+
+    assert replay.message.replies[-1] == (
+        "❌ This code was already used. Wait for a new code."
+    )
+    state = get_state(context.application)
+    assert state.auth_failures[123] == 1
+
+
+@pytest.mark.asyncio
+async def test_cmd_auth_replay_counts_toward_lockout(monkeypatch, tmp_path) -> None:
+    secret = pyotp.random_base32()
+    monkeypatch.setattr(config, "ALLOWED", {123})
+    monkeypatch.setattr(config, "BOT_AUTH_TOTP_SECRET", secret)
+    monkeypatch.setattr(config, "OWNER_ID", 999)
+    monkeypatch.setattr(meta, "_FAILED_AUTH_LIMIT", 1)
+    totp, context = _real_totp_context(tmp_path, secret)
+    context.args = [totp.now()]
+
+    await meta.cmd_auth(DummyUpdate(chat_id=123, user_id=123), context)
+    replay = DummyUpdate(chat_id=123, user_id=123)
+    await meta.cmd_auth(replay, context)
+
+    assert replay.message.replies == [
+        "⏳ Too many failed auth attempts. Try again in 1h 0m."
+    ]
+    assert context.application.bot.sent_messages
+    assert "replayed TOTP code" in context.application.bot.sent_messages[0][1]

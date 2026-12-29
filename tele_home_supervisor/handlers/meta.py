@@ -129,13 +129,7 @@ async def cmd_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         cooldown_until = await _handle_failed_auth(
             update, context, state, reason="non-digit auth code"
         )
-        if cooldown_until is not None:
-            await update.message.reply_text(
-                "⏳ Too many failed auth attempts. "
-                f"Try again in {_format_cooldown_remaining(cooldown_until)}."
-            )
-        else:
-            await update.message.reply_text("❌ Invalid auth code.")
+        await _reply_auth_rejected(update, cooldown_until, "❌ Invalid auth code.")
         return
     try:
         totp = pyotp.TOTP(config.BOT_AUTH_TOTP_SECRET)
@@ -148,13 +142,18 @@ async def cmd_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         cooldown_until = await _handle_failed_auth(
             update, context, state, reason="invalid TOTP code"
         )
-        if cooldown_until is not None:
-            await update.message.reply_text(
-                "⏳ Too many failed auth attempts. "
-                f"Try again in {_format_cooldown_remaining(cooldown_until)}."
-            )
-        else:
-            await update.message.reply_text("❌ Invalid auth code.")
+        await _reply_auth_rejected(update, cooldown_until, "❌ Invalid auth code.")
+        return
+    if not state.claim_totp_code(user_id, provided):
+        logger.warning("Rejected replayed TOTP code for user %s", user_id)
+        cooldown_until = await _handle_failed_auth(
+            update, context, state, reason="replayed TOTP code"
+        )
+        await _reply_auth_rejected(
+            update,
+            cooldown_until,
+            "❌ This code was already used. Wait for a new code.",
+        )
         return
     ttl = auth_ttl_seconds()
     granted_at = time.time()
@@ -376,6 +375,18 @@ def _format_cooldown_remaining(
     if minutes:
         return f"{minutes}m {seconds}s"
     return f"{seconds}s"
+
+
+async def _reply_auth_rejected(
+    update: Update, cooldown_until: float | None, message: str
+) -> None:
+    """Tell the user why auth was rejected, preferring an active cooldown notice."""
+    if cooldown_until is not None:
+        message = (
+            "⏳ Too many failed auth attempts. "
+            f"Try again in {_format_cooldown_remaining(cooldown_until)}."
+        )
+    await update.message.reply_text(message)
 
 
 async def _handle_failed_auth(

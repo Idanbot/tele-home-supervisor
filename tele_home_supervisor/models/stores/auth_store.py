@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from typing import TYPE_CHECKING
 
 from ..auth import AuthGrantRecord
+
+# A TOTP code is accepted for at most three 30-second steps (the current step
+# plus one on each side), so remembering accepted codes for 90 seconds makes
+# each one single-use.
+TOTP_REPLAY_WINDOW_S = 90.0
 
 
 class AuthStoreMixin:
@@ -17,10 +23,37 @@ class AuthStoreMixin:
     auth_failures: dict[int, int]
     auth_backoff_level: dict[int, int]
     auth_cooldowns: dict[int, float]
+    auth_used_codes: dict[int, list[tuple[float, str]]]
 
     if TYPE_CHECKING:
 
         def save(self, force: bool = False) -> bool: ...
+
+    def claim_totp_code(
+        self, user_id: int, code: str, *, now: float | None = None
+    ) -> bool:
+        """Record an accepted TOTP code for *user_id*.
+
+        Returns ``False`` when the same user already used this code inside the
+        replay window. Only a digest of the code is kept, in memory, because the
+        record is meaningless once the code has expired.
+        """
+        current = now if now is not None else time.time()
+        digest = hashlib.sha256(code.encode()).hexdigest()
+        for uid, history in list(self.auth_used_codes.items()):
+            fresh = [
+                entry for entry in history if current - entry[0] < TOTP_REPLAY_WINDOW_S
+            ]
+            if fresh:
+                self.auth_used_codes[uid] = fresh
+            else:
+                self.auth_used_codes.pop(uid, None)
+        history = self.auth_used_codes.get(user_id, [])
+        if any(used_digest == digest for _, used_digest in history):
+            return False
+        history.append((current, digest))
+        self.auth_used_codes[user_id] = history
+        return True
 
     def grant_auth(
         self,
@@ -56,6 +89,7 @@ class AuthStoreMixin:
         """Revoke auth for a user."""
         removed_expiry = self.auth_grants.pop(user_id, None)
         removed_record = self.auth_records.pop(user_id, None)
+        self.auth_used_codes.pop(user_id, None)
         if removed_expiry is not None or removed_record is not None:
             self.save()
 
