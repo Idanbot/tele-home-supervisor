@@ -167,6 +167,11 @@ async def cmd_ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Usage: /ping <ip_or_host> [count]")
         return
     host = context.args[0]
+    if not services.utils.is_valid_host_or_ip(host):
+        await update.message.reply_text(
+            "❌ Invalid host. Use an IP address or hostname.", parse_mode=ParseMode.HTML
+        )
+        return
     set_audit_target(context, host)
     count = 3
     if len(context.args) > 1 and context.args[1].isdigit():

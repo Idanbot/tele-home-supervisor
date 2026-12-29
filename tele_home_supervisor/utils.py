@@ -634,7 +634,32 @@ async def get_container_inspect(container_name: str) -> dict:
     return await asyncio.to_thread(_inspect)
 
 
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+
+
+def is_valid_host_or_ip(value: str) -> bool:
+    """Return ``True`` for a bare IP address or hostname usable as a tool target.
+
+    Anything that a command-line tool could interpret as an option (a leading
+    dash) or as separate arguments (whitespace, slashes, shell metacharacters)
+    is rejected.
+    """
+    candidate = (value or "").strip()
+    if not candidate or len(candidate) > 253:
+        return False
+    try:
+        ipaddress.ip_address(candidate)
+        return True
+    except ValueError:
+        pass
+    if candidate.endswith("."):
+        candidate = candidate[:-1]
+    return bool(_HOSTNAME_RE.match(candidate))
+
+
 async def ping_host(host: str, count: int = 3) -> str:
+    if not is_valid_host_or_ip(host):
+        raise ValueError(f"Invalid host: {host!r}")
     ping_bin = shutil.which("ping") or "/bin/ping"
     rc, out, err = await cli.run_cmd(
         [ping_bin, "-c", str(count), "-W", "2", host], timeout=10
@@ -794,6 +819,8 @@ async def get_disk_usage_stats(paths: list[str] | None = None) -> list[dict[str,
 
 async def traceroute_host(host: str, max_hops: int = 20) -> str:
     """Trace route to host."""
+    if not is_valid_host_or_ip(host):
+        raise ValueError(f"Invalid host: {host!r}")
     tracepath_bin = shutil.which("tracepath")
     traceroute_bin = shutil.which("traceroute")
     cmd = None

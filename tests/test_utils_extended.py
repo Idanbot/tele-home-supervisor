@@ -173,6 +173,59 @@ async def test_command_helpers_and_version(monkeypatch):
     assert await utils.traceroute_host("host", 4) == "trace err"
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "192.168.1.1",
+        "10.0.0.1",
+        "2001:db8::1",
+        "example.com",
+        "example.com.",
+        "host-1.lan",
+        "localhost",
+        "8.8.8.8",
+    ],
+)
+def test_is_valid_host_or_ip_accepts_addresses_and_hostnames(host):
+    assert utils.is_valid_host_or_ip(host)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "-f",
+        "--flood",
+        "-R",
+        "-",
+        "example.com -f",
+        "example.com;id",
+        "$(id)",
+        "../../etc/passwd",
+        "user@host",
+        "host/24",
+        "",
+        "   ",
+        "x" * 254,
+    ],
+)
+def test_is_valid_host_or_ip_rejects_option_like_or_malformed_input(host):
+    assert not utils.is_valid_host_or_ip(host)
+
+
+@pytest.mark.asyncio
+async def test_ping_and_traceroute_refuse_to_execute_option_like_hosts(monkeypatch):
+    run = AsyncMock()
+    monkeypatch.setattr(utils.cli, "run_cmd", run)
+    monkeypatch.setattr(utils.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    with pytest.raises(ValueError, match="Invalid host"):
+        await utils.ping_host("-f", 2)
+    with pytest.raises(ValueError, match="Invalid host"):
+        await utils.traceroute_host("--help", 4)
+
+    run.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_dns_lookup_disk_usage_and_speedtest_edges(monkeypatch):
     monkeypatch.setattr(

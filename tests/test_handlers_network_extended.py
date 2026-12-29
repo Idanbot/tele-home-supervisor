@@ -102,6 +102,21 @@ async def test_traceroute_speedtest_and_shutdown_paths(monkeypatch):
     assert "Shutdown command accepted" in replies
 
 
+@pytest.mark.asyncio
+async def test_cmd_traceroute_rejects_option_like_host_without_running_tool(
+    monkeypatch,
+):
+    monkeypatch.setattr(network, "guard_sensitive", allow_guard)
+    traceroute = AsyncMock(return_value="should not run")
+    monkeypatch.setattr(network.services, "traceroute_host", traceroute)
+
+    update = DummyUpdate(chat_id=1, user_id=1)
+    await network.cmd_traceroute(update, DummyContext(args=["-m", "1", "--help"]))
+
+    assert update.message.replies == ["❌ Invalid host. Use an IP address or hostname."]
+    traceroute.assert_not_called()
+
+
 def test_wol_resolution_helpers(monkeypatch):
     host = ManagedHost(
         name="pc",

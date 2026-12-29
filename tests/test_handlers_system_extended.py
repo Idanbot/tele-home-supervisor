@@ -63,6 +63,21 @@ async def test_system_info_commands(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_cmd_ping_rejects_option_like_host_without_running_ping(
+    monkeypatch,
+):
+    monkeypatch.setattr(system, "guard_sensitive", allow_guard)
+    ping = AsyncMock(return_value="pong")
+    monkeypatch.setattr(system.services, "ping_host", ping)
+
+    update = DummyUpdate(chat_id=1, user_id=1)
+    await system.cmd_ping(update, DummyContext(args=["-f"]))
+
+    assert update.message.replies == ["❌ Invalid host. Use an IP address or hostname."]
+    ping.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_remind_list_cancel_create_and_cleanup(monkeypatch):
     monkeypatch.setattr(system, "guard_sensitive", allow_guard)
     monkeypatch.setattr(system, "delete_media_messages", AsyncMock(return_value=2))

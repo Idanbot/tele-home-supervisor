@@ -139,6 +139,11 @@ async def cmd_traceroute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text("Usage: /traceroute <host> [max_hops]")
         return
     host = context.args[0]
+    if not services.utils.is_valid_host_or_ip(host):
+        await update.message.reply_text(
+            "❌ Invalid host. Use an IP address or hostname.", parse_mode=ParseMode.HTML
+        )
+        return
     set_audit_target(context, host)
     max_hops = 20
     if len(context.args) > 1 and context.args[1].isdigit():
