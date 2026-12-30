@@ -267,6 +267,12 @@ Orange Echo Worker to enable the selected model and accent.
 | `LOG_LEVEL` | `DEBUG` | logging verbosity. |
 | `LOG_FORMAT` | `text` | set to `json` for structured logging. |
 
+For `/wolshutdown`, SSH key authentication is recommended. Storing `ssh_password`
+inline in `MANAGED_HOSTS_JSON` is deprecated (startup logs a warning); reference
+an environment variable with `ssh_password_env` instead and keep the secret in
+`.env`, for example
+`{"name":"gaming-pc","ssh_target":"user@host","ssh_password_env":"GAMING_PC_SSH_PASSWORD"}`.
+
 ### Persistence and migrations
 
 Persistent bot state is stored in SQLite at

@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from unittest import mock
 
@@ -59,6 +60,52 @@ def test_torrent_save_paths_parsing():
     with mock.patch.dict(os.environ, {"TORRENT_SAVE_PATHS": "relative"}, clear=True):
         settings = config._read_settings()
     assert settings.TORRENT_SAVE_PATHS == ["/downloads"]
+
+
+def test_validate_settings_warns_on_inline_ssh_password(caplog, monkeypatch):
+    hosts = [
+        {
+            "name": "gaming-pc",
+            "ssh_target": "user@host",
+            "ssh_password": "inline-secret-value",
+        }
+    ]
+    with mock.patch.dict(
+        os.environ, {"MANAGED_HOSTS_JSON": json.dumps(hosts)}, clear=True
+    ):
+        settings = config._read_settings()
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+
+    with caplog.at_level(logging.WARNING, logger=config.__name__):
+        config.validate_settings()
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "gaming-pc" in message and "ssh_password" in message and "deprecated" in message
+        for message in messages
+    )
+    assert not any("inline-secret-value" in message for message in messages)
+
+
+def test_validate_settings_allows_ssh_password_env(caplog, monkeypatch):
+    hosts = [
+        {
+            "name": "gaming-pc",
+            "ssh_target": "user@host",
+            "ssh_password_env": "GAMING_PC_SSH_PASSWORD",
+        }
+    ]
+    with mock.patch.dict(
+        os.environ, {"MANAGED_HOSTS_JSON": json.dumps(hosts)}, clear=True
+    ):
+        settings = config._read_settings()
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+
+    with caplog.at_level(logging.WARNING, logger=config.__name__):
+        config.validate_settings()
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert not any("deprecated" in message for message in messages)
 
 
 def test_settings_custom():

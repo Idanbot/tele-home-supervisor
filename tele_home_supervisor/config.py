@@ -503,6 +503,14 @@ def validate_settings() -> None:
             s.DEFAULT_MANAGED_HOST,
         )
 
+    for host in s.MANAGED_HOSTS:
+        if host.ssh_password:
+            logger.warning(
+                "Managed host %r embeds an ssh_password inline; inline SSH "
+                "passwords are deprecated. Use ssh_password_env or SSH keys instead.",
+                host.name,
+            )
+
 
 def get_managed_host(name_or_alias: str) -> ManagedHost | None:
     """Return a configured managed host by name or alias."""
