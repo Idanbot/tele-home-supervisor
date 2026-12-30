@@ -19,6 +19,8 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
 PRECOMMIT = REPO_ROOT / ".pre-commit-config.yaml"
 DEPENDABOT = REPO_ROOT / ".github" / "dependabot.yml"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
+ENV_EXAMPLE = REPO_ROOT / ".env.example"
+LICENSE = REPO_ROOT / "LICENSE"
 BASH = shutil.which("bash") or "/bin/bash"
 
 DIGEST_RE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
@@ -35,6 +37,22 @@ def test_sidecar_images_are_pinned_by_digest():
         assert DIGEST_RE.match(services[name]["image"]), (
             f"{name} image must be pinned by digest"
         )
+
+
+def test_license_file_is_present_and_matches_readme():
+    license_text = LICENSE.read_text()
+
+    assert license_text.startswith("MIT License\n")
+    assert "Copyright (c) 2025 Idan Botbol" in license_text
+    assert 'THE SOFTWARE IS PROVIDED "AS IS"' in license_text
+    assert "MIT" in (REPO_ROOT / "README.md").read_text()
+
+
+def test_env_example_does_not_enable_debug_logging():
+    lines = ENV_EXAMPLE.read_text().splitlines()
+
+    assert "LOG_LEVEL=INFO" in lines
+    assert not any(line.startswith("LOG_LEVEL=DEBUG") for line in lines)
 
 
 def test_workflow_token_permissions_are_read_only():
