@@ -88,6 +88,23 @@ MANAGED_HOSTS_JSON=[{"name":"gaming-pc","ping_host":"192.168.1.10","mac":"00:11:
 docker compose up -d
 ```
 
+### Verifying the image before it runs
+
+CI signs every published image (keyless, bound to this repository's workflow) and verifies the
+signature before the pipeline succeeds. Deploy-time verification is up to you: Watchtower pulls
+`:latest` without checking signatures, so if you want a verified deployment, run the check
+yourself and pin the digest it prints:
+
+```bash
+# Requires cosign v2+ (https://github.com/sigstore/cosign) and Docker with buildx
+scripts/verify-image.sh                      # verifies ghcr.io/<owner>/tele-home-supervisor:latest
+TELEBOT_IMAGE=ghcr.io/<owner>/tele-home-supervisor@sha256:<digest> docker compose up -d
+```
+
+The sidecar images in `docker-compose.yml` (`docker-socket-proxy`, `watchtower`) are pinned by
+digest for the same reason. To upgrade one, resolve the new digest with
+`docker buildx imagetools inspect <image>:<tag>` and replace it in the compose file.
+
 ---
 
 ## ⚙️ Configuration Reference

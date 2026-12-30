@@ -540,6 +540,25 @@ jobs:
             done
           done
 
+      # Prove the published signature verifies against the workflow identity
+      # before the job succeeds. scripts/verify-image.sh is the same check that
+      # runs at deploy time.
+      - name: Verify image signature
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          IMAGE_NAME_LOW: ${{ env.IMAGE_NAME_LOW }}
+          IMAGE_DIGEST: ${{ steps.build-and-push.outputs.digest }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IMAGE_DIGEST" ]; then
+            echo "No image digest available; skipping verification."
+            exit 0
+          fi
+          scripts/verify-image.sh \
+            "${REGISTRY}/${IMAGE_NAME_LOW}@${IMAGE_DIGEST}"
+
       - name: Pull image for SBOM (arm64)
         if: github.event_name != 'pull_request'
         env:

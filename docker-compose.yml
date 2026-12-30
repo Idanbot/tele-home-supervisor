@@ -91,8 +91,10 @@ services:
 
     restart: unless-stopped
 
+  # Sidecar images are pinned by digest. To update, resolve the new digest with
+  # `docker buildx imagetools inspect <image>:<tag>` and replace it here.
   docker-proxy:
-    image: tecnativa/docker-socket-proxy
+    image: tecnativa/docker-socket-proxy:lts@sha256:db498882be4d6725fecebfe4654e69738ace919c783702d7116dd650aeeda57a
     container_name: rpi-telebot-docker-proxy
     restart: unless-stopped
     privileged: false
@@ -113,7 +115,7 @@ services:
       - bit-net
 
   watchtower:
-    image: containrrr/watchtower:latest
+    image: containrrr/watchtower:1.7.1@sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038
     container_name: watchtower
     restart: unless-stopped
     read_only: true

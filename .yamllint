@@ -1,0 +1,9 @@
+---
+# Digest-pinned image references are single unbreakable tokens longer than 80
+# columns, so the line-length rule is skipped for the compose file only.
+extends: default
+
+rules:
+  line-length:
+    ignore: |
+      docker-compose.yml
