@@ -18,23 +18,36 @@ env:
   IMAGE_NAME: ${{ github.repository }}
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# Least privilege by default. Jobs that need more (registry access, OIDC for
+# signing) raise their own permissions explicitly below.
+permissions:
+  contents: read
+
 jobs:
   quality:
     name: Code Quality & Security
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      # actions/checkout v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        # astral-sh/setup-uv v7
+        # zizmor: ignore[cache-poisoning]
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        # Caching is disabled for pull_request runs below; zizmor cannot
+        # evaluate that expression, hence the ignore comment above.
         with:
-          enable-cache: true
+          enable-cache: ${{ github.event_name != 'pull_request' }}
           cache-dependency-glob: "**/uv.lock"
           save-cache: false
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        # actions/setup-python v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: "3.14"
 
@@ -69,6 +82,25 @@ jobs:
             --severity-level medium \
             --confidence-level medium 2>&1 | tee bandit.log
 
+      # CVE-2026-137940 has no fixed Pillow release yet; drop the ignore once
+      # one ships (Trivy is configured with ignore-unfixed for the same reason).
+      - name: pip-audit (known vulnerabilities in dependencies)
+        run: |
+          set -o pipefail
+          uv run pip-audit --progress-spinner off \
+            --ignore-vuln CVE-2026-137940 2>&1 | tee pip-audit.log
+
+      - name: Zizmor (GitHub Actions security audit)
+        run: |
+          set -o pipefail
+          uv run zizmor . 2>&1 | tee zizmor.log
+
+      - name: Gitleaks (secrets in commits)
+        # gitleaks/gitleaks-action v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7
+        env:
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
       - name: YAML Lint
         run: |
           set -o pipefail
@@ -84,7 +116,8 @@ jobs:
       # Trivy Scan (Filesystem)
       # Using specific version tag for stability
       - name: Trivy FS Scan
-        uses: aquasecurity/trivy-action@v0.36.0
+        # aquasecurity/trivy-action v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           version: "v0.72.0"
           scan-type: "fs"
@@ -106,7 +139,8 @@ jobs:
 
       - name: Upload Trivy FS artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        # actions/upload-artifact v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trivy-fs
           path: trivy-fs.txt
@@ -114,7 +148,8 @@ jobs:
 
       - name: Upload quality logs
         if: always()
-        uses: actions/upload-artifact@v7
+        # actions/upload-artifact v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: quality-logs
           path: |
@@ -122,6 +157,8 @@ jobs:
             ruff-format.log
             mypy.log
             bandit.log
+            pip-audit.log
+            zizmor.log
             yamllint.log
             actionlint.log
             trivy-fs.txt
@@ -132,17 +169,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      # actions/checkout v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        # astral-sh/setup-uv v7
+        # zizmor: ignore[cache-poisoning]
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        # Caching is disabled for pull_request runs below; zizmor cannot
+        # evaluate that expression, hence the ignore comment above.
         with:
-          enable-cache: true
+          enable-cache: ${{ github.event_name != 'pull_request' }}
           cache-dependency-glob: "**/uv.lock"
           save-cache: true
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        # actions/setup-python v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: "3.14"
 
@@ -156,7 +201,8 @@ jobs:
 
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@v7
+        # actions/upload-artifact v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: test-logs
           path: pytest.log
@@ -167,7 +213,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      # actions/checkout v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Validate docker-compose.yml
         run: |
@@ -249,7 +298,8 @@ jobs:
 
       - name: Upload container logs
         if: always()
-        uses: actions/upload-artifact@v7
+        # actions/upload-artifact v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: container-logs
           path: |
@@ -269,11 +319,15 @@ jobs:
     outputs:
       should_build: ${{ steps.check.outputs.should_build }}
     steps:
-      - uses: actions/checkout@v6
+      # actions/checkout v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Filter paths for image rebuild
         id: filter
-        uses: dorny/paths-filter@v4
+        # dorny/paths-filter v4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         with:
           filters: |
             image:
@@ -290,7 +344,8 @@ jobs:
 
       - name: Log into registry ${{ env.REGISTRY }}
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v4
+        # docker/login-action v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -298,6 +353,9 @@ jobs:
 
       - name: Check image tag exists
         id: check
+        env:
+          IMAGE_FILTER: ${{ steps.filter.outputs.image }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           should_build="false"
           reason="sha tag exists in registry"
@@ -305,14 +363,14 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v*.*.* ]]; then
             should_build="true"
             reason="semver tag push"
-          elif [ "${{ steps.filter.outputs.image }}" = "true" ]; then
+          elif [ "${IMAGE_FILTER}" = "true" ]; then
             should_build="true"
             reason="image-relevant changes detected"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+          elif [ "${EVENT_NAME}" = "pull_request" ]; then
             should_build="false"
             reason="pull_request event"
           else
-            TAG="sha-${{ github.sha }}"
+            TAG="sha-${GITHUB_SHA}"
             IMAGE_REF="${REGISTRY}/${IMAGE_NAME_LOW}:${TAG}"
             if docker manifest inspect "${IMAGE_REF}" >/dev/null 2>&1; then
               should_build="false"
@@ -344,21 +402,27 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        # actions/checkout v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Lowercase the repo name
         run: |
           echo "IMAGE_NAME_LOW=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        # docker/setup-qemu-action v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        # docker/setup-buildx-action v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
       - name: Log into registry ${{ env.REGISTRY }}
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v4
+        # docker/login-action v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -366,7 +430,8 @@ jobs:
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v5
+        # docker/metadata-action v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LOW }}
           tags: |
@@ -384,6 +449,12 @@ jobs:
       - name: Build and push Docker image
         id: build-and-push
         shell: bash
+        env:
+          META_TAGS: ${{ steps.meta.outputs.tags }}
+          META_LABELS: ${{ steps.meta.outputs.labels }}
+          BUILD_VERSION: ${{ steps.buildver.outputs.version }}
+          COMMIT_TIME: ${{ github.event.head_commit.timestamp }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
@@ -392,29 +463,28 @@ jobs:
             if [ -n "$tag" ]; then
               TAG_ARGS+=(--tag "$tag")
             fi
-          done <<< "${{ steps.meta.outputs.tags }}"
+          done <<< "${META_TAGS}"
 
           LABEL_ARGS=()
           while IFS= read -r label; do
             if [ -n "$label" ]; then
               LABEL_ARGS+=(--label "$label")
             fi
-          done <<< "${{ steps.meta.outputs.labels }}"
+          done <<< "${META_LABELS}"
 
-          COMMIT_TIME="${{ github.event.head_commit.timestamp }}"
           BUILD_ARGS=(
-            --build-arg "BUILD_VERSION=${{ steps.buildver.outputs.version }}"
-            --build-arg "BUILD_RUN_NUMBER=${{ github.run_number }}"
-            --build-arg "BUILD_RUN_ID=${{ github.run_id }}"
-            --build-arg "BUILD_REF_NAME=${{ github.ref_name }}"
-            --build-arg "BUILD_WORKFLOW=${{ github.workflow }}"
-            --build-arg "BUILD_REPOSITORY=${{ github.repository }}"
-            --build-arg "BUILD_COMMIT=${{ github.sha }}"
+            --build-arg "BUILD_VERSION=${BUILD_VERSION}"
+            --build-arg "BUILD_RUN_NUMBER=${GITHUB_RUN_NUMBER}"
+            --build-arg "BUILD_RUN_ID=${GITHUB_RUN_ID}"
+            --build-arg "BUILD_REF_NAME=${GITHUB_REF_NAME}"
+            --build-arg "BUILD_WORKFLOW=${GITHUB_WORKFLOW}"
+            --build-arg "BUILD_REPOSITORY=${GITHUB_REPOSITORY}"
+            --build-arg "BUILD_COMMIT=${GITHUB_SHA}"
             --build-arg "BUILD_COMMIT_TIME=${COMMIT_TIME}"
           )
 
           PUSH_ARGS=()
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
             PUSH_ARGS+=(--push)
           fi
 
@@ -424,9 +494,9 @@ jobs:
           fi
 
           rm -f build.log build-metadata.json
-          CACHE_REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LOW }}:buildcache"
+          CACHE_REF="${REGISTRY}/${IMAGE_NAME_LOW}:buildcache"
           CACHE_ARGS=(--cache-from "type=gha" --cache-to "type=gha,mode=max")
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
             CACHE_ARGS+=(--cache-from "type=registry,ref=${CACHE_REF}")
             CACHE_ARGS+=(--cache-to "type=registry,ref=${CACHE_REF},mode=max")
           fi
@@ -472,7 +542,8 @@ jobs:
 
       - name: Upload build logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        # actions/upload-artifact v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: build-logs
           path: |
@@ -482,7 +553,8 @@ jobs:
 
       - name: Install Cosign
         if: github.event_name != 'pull_request'
-        uses: sigstore/cosign-installer@v3
+        # sigstore/cosign-installer v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
 
       - name: Sign image with Cosign (keyless)
         if: github.event_name != 'pull_request'
@@ -574,7 +646,8 @@ jobs:
 
       - name: Generate SBOM (image)
         if: github.event_name != 'pull_request'
-        uses: anchore/sbom-action@v0
+        # anchore/sbom-action v0
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
         with:
           image: >-
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LOW }}@${{
@@ -623,7 +696,8 @@ jobs:
 
       - name: Upload SBOM artifact
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
+        # actions/upload-artifact v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: sbom
           path: sbom.spdx.json
@@ -631,7 +705,8 @@ jobs:
       # Scan the built image (ARM64)
       - name: Trivy Image Scan
         if: github.event_name != 'pull_request'
-        uses: aquasecurity/trivy-action@v0.36.0
+        # aquasecurity/trivy-action v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           version: "v0.72.0"
           image-ref: >-
@@ -652,17 +727,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      # actions/checkout v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        # astral-sh/setup-uv v7
+        # zizmor: ignore[cache-poisoning]
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        # Caching is disabled for pull_request runs below; zizmor cannot
+        # evaluate that expression, hence the ignore comment above.
         with:
-          enable-cache: true
+          enable-cache: ${{ github.event_name != 'pull_request' }}
           cache-dependency-glob: "**/uv.lock"
           save-cache: false
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        # actions/setup-python v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: "3.14"
 
@@ -683,7 +766,8 @@ jobs:
 
       - name: Upload smoke logs
         if: always()
-        uses: actions/upload-artifact@v7
+        # actions/upload-artifact v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: smoke-logs
           path: smoke.log
@@ -702,28 +786,32 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
     steps:
       - name: Download quality logs
-        uses: actions/download-artifact@v8
+        # actions/download-artifact v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: quality-logs
           path: artifacts/quality
         continue-on-error: true
 
       - name: Download test logs
-        uses: actions/download-artifact@v8
+        # actions/download-artifact v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: test-logs
           path: artifacts/test
         continue-on-error: true
 
       - name: Download smoke logs
-        uses: actions/download-artifact@v8
+        # actions/download-artifact v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: smoke-logs
           path: artifacts/smoke
         continue-on-error: true
 
       - name: Download container logs
-        uses: actions/download-artifact@v8
+        # actions/download-artifact v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: container-logs
           path: artifacts/container
@@ -739,6 +827,7 @@ jobs:
           STATUS_BUILD: ${{ needs.build-and-push.result }}
           REF_NAME: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           echo "::add-mask::$TELEGRAM_BOT_TOKEN"
 
@@ -769,7 +858,7 @@ jobs:
 
           RUN_DATE_UTC=$(date -u +'%Y-%m-%d %H:%M:%S UTC')
           VERSION=$(echo "$SHA" | cut -c1-7)
-          PIPELINE_VERSION="${{ github.ref_name }}"
+          PIPELINE_VERSION="${GITHUB_REF_NAME}"
           Q_EMOJI=$(status_emoji "$STATUS_QUALITY")
           T_EMOJI=$(status_emoji "$STATUS_TEST")
           S_EMOJI=$(status_emoji "$STATUS_SMOKE")
@@ -788,6 +877,8 @@ jobs:
             append_tail "Ruff Format" "artifacts/quality/ruff-format.log" 20
             append_tail "Mypy" "artifacts/quality/mypy.log" 20
             append_tail "Bandit" "artifacts/quality/bandit.log" 20
+            append_tail "pip-audit" "artifacts/quality/pip-audit.log" 20
+            append_tail "Zizmor" "artifacts/quality/zizmor.log" 20
             append_tail "Trivy" "artifacts/quality/trivy-fs.txt" 20
           fi
 
@@ -804,18 +895,18 @@ jobs:
             append_tail "Hadolint" "artifacts/container/hadolint.log" 40
           fi
 
-          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/"
-          RUN_URL+="${{ github.run_id }}"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/"
+          RUN_URL+="${GITHUB_RUN_ID}"
           TELEGRAM_API_BASE="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
           TELEGRAM_API="${TELEGRAM_API_BASE}/sendMessage"
 
           MSG="<b>🧭 Workflow Summary</b>
           ━━━━━━━━━━━━━━━━━━━━
-          🧾 <b>Workflow:</b> <code>${{ github.workflow }}</code>
+          🧾 <b>Workflow:</b> <code>${GITHUB_WORKFLOW}</code>
           🏷️ <b>Version:</b> <code>$PIPELINE_VERSION</code>
-          🧮 <b>Run:</b> <code>${{ github.run_number }}</code>
+          🧮 <b>Run:</b> <code>${GITHUB_RUN_NUMBER}</code>
           🕒 <b>Time:</b> <code>$RUN_DATE_UTC</code>
-          📦 <b>Repo:</b> <code>${{ github.repository }}</code>
+          📦 <b>Repo:</b> <code>${GITHUB_REPOSITORY}</code>
           🌿 <b>Ref:</b> <code>$REF_NAME</code>
           🔗 <b>Commit:</b> <code>$VERSION</code>
           ━━━━━━━━━━━━━━━━━━━━
@@ -825,7 +916,7 @@ jobs:
           <a href='$RUN_URL'>🔍 View Logs</a>"
 
           jq -n \
-            --arg chat_id "${{ secrets.TELEGRAM_CHAT_ID }}" \
+            --arg chat_id "$TELEGRAM_CHAT_ID" \
             --arg parse_mode "HTML" \
             --arg text "$MSG" \
             '{

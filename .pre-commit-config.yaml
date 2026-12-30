@@ -1,7 +1,7 @@
 ---
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.1
+    rev: fa93bc3224c614a0e9786d3e2d3d48edcca246eb  # v0.15.1
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
@@ -9,7 +9,7 @@ repos:
         args: [--check]
 
   - repo: https://github.com/PyCQA/bandit
-    rev: 1.9.2
+    rev: ea0d187d78b2e6365e35f676d2eb9b1be264c091  # 1.9.2
     hooks:
       - id: bandit
         name: bandit (medium severity)
@@ -26,13 +26,13 @@ repos:
         exclude: '^(\.venv|venv|env|tests)/'
 
   - repo: https://github.com/adrienverge/yamllint
-    rev: v1.37.1
+    rev: 79a6b2b1392eaf49cdd32ac4f14be1a809bbd8f7  # v1.37.1
     hooks:
       - id: yamllint
         files: '\.(yaml|yml)$'
 
   - repo: https://github.com/rhysd/actionlint
-    rev: v1.7.9
+    rev: a443f344ff32813837fa49f7aa6cbc478d770e62  # v1.7.9
     hooks:
       - id: actionlint
         files: '^\.github/workflows/.*\.(yaml|yml)$'

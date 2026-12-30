@@ -1,4 +1,4 @@
-"""Repository-level hardening checks: image pinning and signed-image verification."""
+"""Repository hardening checks: image pinning, signed images, and CI policy."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -14,9 +15,15 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = REPO_ROOT / "docker-compose.yml"
 VERIFY_SCRIPT = REPO_ROOT / "scripts" / "verify-image.sh"
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+PRECOMMIT = REPO_ROOT / ".pre-commit-config.yaml"
+DEPENDABOT = REPO_ROOT / ".github" / "dependabot.yml"
+PYPROJECT = REPO_ROOT / "pyproject.toml"
 BASH = shutil.which("bash") or "/bin/bash"
 
 DIGEST_RE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
+ACTION_USES_RE = re.compile(r"^\s*(?:- )?uses:\s*(\S+)@([0-9a-f]{40})\s*$")
+VERSION_COMMENT_RE = re.compile(r"^\s*#\s+\S+\s+v?\d[\w.]*\s*$")
 FAKE_DIGEST = "sha256:" + "a" * 64
 
 
@@ -28,6 +35,89 @@ def test_sidecar_images_are_pinned_by_digest():
         assert DIGEST_RE.match(services[name]["image"]), (
             f"{name} image must be pinned by digest"
         )
+
+
+def test_workflow_token_permissions_are_read_only():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+
+    assert workflow["permissions"] == {"contents": "read"}
+
+
+def test_workflow_actions_are_pinned_to_shas_with_version_comments():
+    lines = WORKFLOW.read_text().splitlines()
+    pinned = 0
+    for index, line in enumerate(lines):
+        if not re.match(r"^\s*(?:- )?uses:", line):
+            continue
+        match = ACTION_USES_RE.match(line)
+        assert match, f"action must be pinned to a full commit SHA: {line}"
+        pinned += 1
+        version_comment = None
+        for previous in reversed(lines[:index]):
+            stripped = previous.lstrip()
+            if not stripped.startswith("#"):
+                break
+            if VERSION_COMMENT_RE.match(previous):
+                version_comment = previous
+                break
+        assert version_comment, f"missing version comment above: {line}"
+
+    assert pinned >= 10
+
+
+def test_workflow_run_blocks_do_not_interpolate_expressions():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+
+    def run_blocks(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "run" and isinstance(value, str):
+                    yield value
+                else:
+                    yield from run_blocks(value)
+        elif isinstance(node, list):
+            for item in node:
+                yield from run_blocks(item)
+
+    scripts = list(run_blocks(workflow))
+    assert scripts
+    for script in scripts:
+        assert "${{" not in script, "pass contexts through env instead"
+
+
+def test_pre_commit_hooks_are_pinned_to_shas():
+    config = yaml.safe_load(PRECOMMIT.read_text())
+
+    repos = [repo for repo in config["repos"] if repo["repo"] != "local"]
+    assert repos
+    for repo in repos:
+        assert re.fullmatch(r"[0-9a-f]{40}", str(repo["rev"])), (
+            f"{repo['repo']} must be pinned to a full commit SHA"
+        )
+
+
+def test_dependabot_delays_updates_for_every_ecosystem():
+    config = yaml.safe_load(DEPENDABOT.read_text())
+
+    ecosystems = {update["package-ecosystem"] for update in config["updates"]}
+    assert {"github-actions", "pip", "docker"} <= ecosystems
+    for update in config["updates"]:
+        assert update["cooldown"]["default-days"] >= 7, update["package-ecosystem"]
+
+
+def test_quality_job_runs_supply_chain_scanners_and_declares_them():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    quality = workflow["jobs"]["quality"]
+    scripts = "\n".join(step.get("run", "") for step in quality["steps"])
+    actions = [step.get("uses", "") for step in quality["steps"]]
+
+    assert "pip-audit" in scripts
+    assert "zizmor ." in scripts
+    assert any(ref.startswith("gitleaks/gitleaks-action@") for ref in actions)
+
+    dev_deps = tomllib.loads(PYPROJECT.read_text())["dependency-groups"]["dev"]
+    dev_names = {re.split(r"[<>=!~\[ ]", dep, maxsplit=1)[0] for dep in dev_deps}
+    assert {"zizmor", "pip-audit"} <= dev_names
 
 
 def test_main_image_can_be_pinned_through_telebot_image():

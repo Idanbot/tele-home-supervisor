@@ -1,8 +1,13 @@
 ---
+# Dependabot config: keep dependency updates grouped and reviewable.
+# `cooldown` waits a few days after a release before proposing it, which avoids
+# automatically pulling in a version that gets yanked or withdrawn.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
+    cooldown:
+      default-days: 7
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
@@ -15,6 +20,8 @@ updates:
       - "dependencies"
   - package-ecosystem: "pip"
     directory: "/"
+    cooldown:
+      default-days: 7
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
@@ -27,6 +34,8 @@ updates:
       - "dependencies"
   - package-ecosystem: "docker"
     directory: "/"
+    cooldown:
+      default-days: 7
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5

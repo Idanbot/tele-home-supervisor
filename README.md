@@ -446,6 +446,10 @@ export ALLOWED_CHAT_IDS="123"
 uv run bot.py
 ```
 
+The CI workflow grants read-only token permissions by default, pins every action and
+pre-commit hook to a full commit SHA, and runs `pip-audit`, `zizmor`, and gitleaks
+alongside linting, tests, and image scanning.
+
 ## 📄 License
 
 MIT © [Idan](https://github.com/idanbot)

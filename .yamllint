@@ -1,9 +1,8 @@
 ---
-# Digest-pinned image references are single unbreakable tokens longer than 80
-# columns, so the line-length rule is skipped for the compose file only.
+# A `key: single-token` line (a digest-pinned image, a SHA-pinned action) cannot
+# be wrapped, so such lines are allowed to exceed the 80-column limit.
 extends: default
 
 rules:
   line-length:
-    ignore: |
-      docker-compose.yml
+    allow-non-breakable-inline-mappings: true
