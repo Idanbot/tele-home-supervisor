@@ -60,7 +60,7 @@ identity_regex="(?i)^https://github\\.com/${esc_repository}/\\.github/workflows/
 echo "Verifying signature for ${image} (${digest})"
 cosign verify "${image_base}@${digest}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regex "$identity_regex" >/dev/null
+  --certificate-identity-regexp "$identity_regex" >/dev/null
 
 echo "OK: signature verified for ${image_base}@${digest}"
 echo "Pin it with: TELEBOT_IMAGE=${image_base}@${digest} docker compose up -d"

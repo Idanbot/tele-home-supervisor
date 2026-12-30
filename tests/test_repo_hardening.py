@@ -209,7 +209,7 @@ def test_verify_image_checks_signature_against_workflow_identity(verify_env):
     args = _cosign_args(verify_env)
     assert args[:2] == ["verify", f"ghcr.io/owner/repo:latest@{FAKE_DIGEST}"]
     issuer = args[args.index("--certificate-oidc-issuer") + 1]
-    identity = args[args.index("--certificate-identity-regex") + 1]
+    identity = args[args.index("--certificate-identity-regexp") + 1]
     assert issuer == "https://token.actions.githubusercontent.com"
     assert identity == (
         r"(?i)^https://github\.com/owner/repo/\.github/workflows/ci-cd\.yml@.+$"
@@ -271,7 +271,7 @@ def test_verify_image_derives_default_image_from_git_remote(tmp_path, monkeypatc
     # repository name as written and matches case-insensitively.
     assert f"TELEBOT_IMAGE=ghcr.io/owner/repo:latest@{FAKE_DIGEST}" in result.stdout
     args = _cosign_args(log)
-    identity = args[args.index("--certificate-identity-regex") + 1]
+    identity = args[args.index("--certificate-identity-regexp") + 1]
     assert identity == (
         r"(?i)^https://github\.com/Owner/Repo/\.github/workflows/ci-cd\.yml@.+$"
     )
